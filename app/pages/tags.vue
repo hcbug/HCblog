@@ -12,6 +12,8 @@ const { data: listRaw } = await useAsyncData('posts:tags', () => getArticleIndex
 const { listSorted, isAscending, sortOrder } = useArticleSort(listRaw, { bindDirectionQuery: 'asc', bindOrderQuery: 'sort' })
 
 const tag = useRouteQuery('tag', undefined)
+const route = useRoute()
+const router = useRouter()
 
 const tags = computed(() => {
 	const count = new Map<string, number>()
@@ -36,8 +38,7 @@ watch(tag, () => {
 })
 
 function selectTag(name?: string) {
-	const router = useRouter()
-	router.push({ query: { ...useRoute().query, tag: name || undefined, page: undefined } })
+	router.push({ query: { ...route.query, tag: name || undefined, page: undefined } })
 }
 </script>
 

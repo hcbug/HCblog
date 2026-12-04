@@ -186,8 +186,8 @@ onMounted(() => {
 					/>
 					<span class="site-name">{{ site.name }}</span>
 				</a>
-				<time class="post-time" :datetime="new Date(post.date).toISOString()">
-					{{ postTimeAgo(post.date) }}
+				<time class="post-time" :datetime="post.date ? new Date(post.date).toISOString() : undefined">
+					{{ post.date ? postTimeAgo(post.date) : '未知时间' }}
 				</time>
 			</footer>
 		</article>

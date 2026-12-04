@@ -1,0 +1,508 @@
+# 博客部署手册（服务器 / SSR）
+
+> 适用仓库：`hcbug/HCblog`（Clarity 主题，Nuxt 4 + @nuxt/content v3）
+> 线上地址：<https://blog.hcbu.cn>
+> 本文按 **Debian 13 + Node 24 + pnpm 11 + systemd + Nginx + Let's Encrypt + Cloudflare** 的现网架构编写。
+
+---
+
+## 0. 先理解两种部署模式
+
+| | SSR（当前模式） | 纯静态（`nuxt generate`） |
+| --- | --- | --- |
+| 运行方式 | Node 常驻进程 + Nginx 反代 | 只生成 HTML/JS，Nginx 直接托管 |
+| 内存占用 | 约 150–300 MB | 几乎为 0 |
+| 动态接口 | `/api/visitor`、`/api/meting`、`/api/lyric`、`/api/fcircle` 可用 | **不存在**，页面会走兜底逻辑 |
+| 更新 | 构建后重启进程 | 重新生成 + 替换目录 |
+| 适用 | 音乐播放器、IP 问候、朋友圈实时抓取 | 纯展示、极致省钱 |
+
+因为博客用了音乐代理、访客归属地问候和朋友圈抓取，**推荐继续用 SSR**。静态模式见第 8 节。
+
+```
+访客 → Cloudflare(橙色云) → Nginx:443 → 127.0.0.1:3000 (Node/Nitro)
+                                   └── /var/www/certbot（续签验证）
+```
+
+---
+
+## 1. 服务器初始化（只需做一次）
+
+以 root 执行（或全程 `sudo`）：
+
+```bash
+apt update && apt upgrade -y
+apt install -y curl git nginx certbot python3-certbot-nginx ufw
+
+# 时区
+timedatectl set-timezone Asia/Shanghai
+```
+
+### 1.1 安装 Node 24
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+apt install -y nodejs
+node -v   # 应为 v24.x
+```
+
+### 1.2 安装 pnpm 11
+
+仓库在 `package.json` 里锁定了 `packageManager: pnpm@11.0.4`。二选一：
+
+```bash
+# 方式 A：npm 全局安装（最省事）
+npm install -g pnpm@11
+
+# 方式 B：corepack（Node 自带；某些镜像会禁用，失败就用 A）
+corepack enable
+corepack prepare pnpm@11.0.4 --activate
+```
+
+```bash
+pnpm -v   # 应为 11.x
+```
+
+### 1.3 防火墙
+
+只放行 22 / 80 / 443。**不要**把 3000 暴露到公网：
+
+```bash
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw enable
+```
+
+---
+
+## 2. 部署代码并首次构建
+
+目录约定：`/www/wwwroot/blog-src`（与现网一致）。
+
+### 2.1 获取代码
+
+```bash
+mkdir -p /www/wwwroot
+cd /www/wwwroot
+
+# 首次：从 GitHub 拉取
+git clone https://github.com/hcbug/HCblog.git blog-src
+
+# 或者从本机上传（在 Windows / Git Bash 中执行）：
+# rsync -avz --delete \
+#   --exclude node_modules --exclude .output --exclude .nuxt \
+#   --exclude .data --exclude .git \
+#   /d/Item/Blog/HCblog/ root@101.42.29.2:/www/wwwroot/blog-src/
+```
+
+### 2.2 安装依赖 + 构建
+
+```bash
+cd /www/wwwroot/blog-src
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+构建成功后会生成 `.output/server/index.mjs`。
+
+> ⚠️ **必须在 Linux 上构建**。Nuxt 会把 sharp、sass-embedded 等原生二进制打进产物；在 Windows 上构建的 `.output` 复制到 Linux 会直接报 `invalid ELF header`。
+> Windows 只用来写代码，构建统一在服务器上做。
+
+首次构建若内存不足（1–2 GB 小机器），先加 swap：
+
+```bash
+fallocate -l 2G /swapfile && chmod 600 /swapfile
+mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+```
+
+### 2.3 目录权限
+
+服务以 `www-data` 运行，需要能读产物、写 `.data`：
+
+```bash
+mkdir -p /www/wwwroot/blog-src/.data
+chown -R www-data:www-data /www/wwwroot/blog-src/.output /www/wwwroot/blog-src/.data
+```
+
+---
+
+## 3. systemd 托管
+
+仓库自带服务文件：`deploy/blog.service`。
+
+```bash
+cp /www/wwwroot/blog-src/deploy/blog.service /etc/systemd/system/blog.service
+systemctl daemon-reload
+systemctl enable --now blog
+systemctl status blog --no-pager
+```
+
+关键点：
+- `HOST=127.0.0.1`、`PORT=3000`：只监听回环，公网入口是 Nginx。
+- `Restart=always`：进程崩溃自动拉起。
+- `ReadWritePaths=.output .data`：配合 `ProtectSystem=full` 做最小写权限。
+
+常用命令：
+
+```bash
+systemctl restart blog        # 重启
+systemctl stop blog           # 停止
+journalctl -u blog -f         # 实时日志
+journalctl -u blog -n 100 --no-pager   # 最近 100 行
+curl -s http://127.0.0.1:3000/api/health   # 健康检查
+```
+
+> 如果你之前用 `ExecStart=/usr/bin/npm run start` 之类的方式，改成直接运行 `.output/server/index.mjs`，少一层 npm 包装，信号能正确传到 Node。
+
+---
+
+## 4. Nginx 反向代理
+
+仓库自带配置：`deploy/nginx-blog.conf`。
+
+```bash
+cp /www/wwwroot/blog-src/deploy/nginx-blog.conf /etc/nginx/sites-available/blog.hcbu.cn
+ln -sf /etc/nginx/sites-available/blog.hcbu.cn /etc/nginx/sites-enabled/blog.hcbu.cn
+rm -f /etc/nginx/sites-enabled/default   # 可选：避免默认站点抢 80
+
+nginx -t && systemctl reload nginx
+```
+
+> **全新服务器还没有证书时**：上面的 443 配置引用了尚不存在的证书，`nginx -t` 会失败。先把 443 的 `server { ... }` 整段注释掉，只保留 80 + ACME 验证路径，reload 后执行 4.1 申请证书，成功后再取消注释并 reload。
+
+配置里有三个容易出错的点：
+
+1. **Cloudflare 真实 IP**：`set_real_ip_from <CF 段>` + `real_ip_header CF-Connecting-IP`，Nginx 会把 `$remote_addr` 还原成访客 IP，再通过 `X-Real-IP` / `CF-Connecting-IP` 传给 Nuxt。
+   否则 `/api/visitor` 可能拿到 Cloudflare 边缘节点 IP（此前“荷兰访客”的根因）。
+2. **回源头不能被伪造**：配置里用 `$remote_addr` 覆盖 `CF-Connecting-IP`，而不是原样透传客户端头。这样即使有人绕过 Cloudflare 直连源站，也伪造不了归属地。
+3. **超时**：朋友圈首次抓取要拉几十个 RSS，`proxy_read_timeout 120s` 不能太小。
+
+确认 Nginx 带 realip 模块：
+
+```bash
+nginx -V 2>&1 | grep -o with-http_realip_module
+```
+
+没有输出就安装完整版：
+
+```bash
+apt install -y nginx-full
+```
+
+Cloudflare IP 段会变，建议每季度同步一次：
+
+```bash
+curl -s https://www.cloudflare.com/ips-v4 | sed 's/^/set_real_ip_from /; s/$/;/'
+curl -s https://www.cloudflare.com/ips-v6 | sed 's/^/set_real_ip_from /; s/$/;/'
+```
+
+### 4.1 HTTPS 证书（Let's Encrypt）
+
+```bash
+mkdir -p /var/www/certbot
+
+certbot certonly --webroot -w /var/www/certbot \
+  -d blog.hcbu.cn \
+  --email szwain@126.com \
+  --agree-tos --non-interactive
+```
+
+- 证书路径：`/etc/letsencrypt/live/blog.hcbu.cn/{fullchain,privkey}.pem`
+- 自动续签：`systemctl list-timers | grep certbot`，Debian 的 certbot 包自带 timer。
+- 续签后要 reload Nginx：`echo 'deploy-hook = systemctl reload nginx' >> /etc/letsencrypt/cli.ini`（或写在续签命令里）。
+- 因为 Cloudflare 开着“Always Use HTTPS”，HTTP 验证会被跳到 HTTPS，所以 `deploy/nginx-blog.conf` 的 **80 和 443 两个 server 块都保留** `/.well-known/acme-challenge/` 路径。
+
+验证：
+
+```bash
+certbot renew --dry-run
+curl -I https://blog.hcbu.cn
+```
+
+---
+
+## 5. Cloudflare 设置（橙色云）
+
+| 项目 | 推荐值 | 说明 |
+| --- | --- | --- |
+| SSL/TLS 模式 | **Full (Strict)** | 源站有真实 Let's Encrypt 证书；不要用 Flexible，会 301 循环 |
+| Always Use HTTPS | 开 | |
+| Automatic HTTPS Rewrites | 开 | |
+| 缓存规则 | `/api/*` → Bypass cache | 访客问候按 IP 生成，绝不能被 CDN 缓存 |
+| 缓存规则 | `/_nuxt/*` → Cache Everything + Edge TTL 1 年 | 构建产物带 hash，可放心长缓存 |
+| 开发模式 | 部署后短暂开启或 Purge Everything | 避免 HTML 缓存导致“部署了但没生效” |
+| Brotli | 开 | |
+
+> 如果源站 IP 暴露，建议再加 **Authenticated Origin Pulls** 或防火墙只允许 Cloudflare IP 段访问 443，防止绕过 CDN 直连。
+
+---
+
+## 6. 日常更新流程（重点）
+
+### 6.1 本机改代码
+
+```bash
+git add -A
+git commit -m "feat: ..."
+git push
+```
+
+### 6.2 服务器拉取并部署
+
+```bash
+cd /www/wwwroot/blog-src
+git pull --ff-only
+bash deploy/update-blog.sh
+```
+
+`update-blog.sh` 做了这些事：
+
+1. `pnpm install --frozen-lockfile`（可用 `SKIP_INSTALL=1` 跳过）
+2. 把旧 `.output` 备份为 `.output.prev`
+3. `pnpm build`
+4. 修正 `.output` / `.data` 权限
+5. `systemctl restart blog`
+6. 轮询 `http://127.0.0.1:3000/api/health`
+7. 失败自动恢复旧 `.output` 并重启
+
+**什么时候必须 `pnpm install`：**
+
+- `package.json` / `pnpm-lock.yaml` 变了
+- Node 大版本变了
+- 报 `Cannot find module` / `ERR_MODULE_NOT_FOUND`
+
+只是改 Markdown、Vue 组件、样式 → 可以 `SKIP_INSTALL=1 bash deploy/update-blog.sh`。
+
+### 6.3 不想用 git，直接 rsync
+
+本机（Git Bash）：
+
+```bash
+rsync -avz --delete \
+  --exclude node_modules --exclude .output --exclude .nuxt \
+  --exclude .data --exclude .git --exclude .tools --exclude .pnpm-store \
+  /d/Item/Blog/HCblog/ root@101.42.29.2:/www/wwwroot/blog-src/
+```
+
+然后服务器执行 `bash deploy/update-blog.sh`。
+
+### 6.4 最短的手动流程
+
+```bash
+cd /www/wwwroot/blog-src && pnpm build && systemctl restart blog && curl -s 127.0.0.1:3000/api/health
+```
+
+---
+
+## 7. 回滚
+
+```bash
+cd /www/wwwroot/blog-src
+
+# 回到上一个提交
+git log --oneline -5
+git checkout <commit>
+
+bash deploy/update-blog.sh
+```
+
+如果构建成功但页面异常，先看日志：
+
+```bash
+journalctl -u blog -n 100 --no-pager
+tail -n 100 /var/log/nginx/blog.hcbu.cn.error.log
+```
+
+Windows 上改坏了？服务器上的 `git checkout -- .` 即可丢弃未提交改动。
+
+---
+
+## 8. 静态模式（可选）
+
+想彻底省内存（比如 1 核 1G 机器）：
+
+```bash
+cd /www/wwwroot/blog-src
+pnpm generate
+# 产物在 .output/public
+```
+
+Nginx 改为静态托管：
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name blog.hcbu.cn;
+    root /www/wwwroot/blog-src/.output/public;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ $uri/index.html =404;
+    }
+
+    location /_nuxt/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+}
+```
+
+**静态模式的代价：**
+
+- `/api/visitor`、`/api/meting`、`/api/lyric`、`/api/fcircle` 全部 404
+- 访客问候永远显示兜底文案，音乐播放器拿不到歌单，朋友圈抓不到文章
+- 每篇文章都要在构建时生成，构建更慢
+
+如果只是偶尔没流量，建议保留 SSR，用 `systemd` + swap 即可。
+
+---
+
+## 9. 部署后验证清单
+
+```bash
+# 1. 进程与端口
+systemctl is-active blog
+ss -lntp | grep 3000        # 应只监听 127.0.0.1:3000
+
+# 2. 健康检查
+curl -s http://127.0.0.1:3000/api/health
+
+# 3. 关键页面
+curl -sI https://blog.hcbu.cn/
+curl -sI https://blog.hcbu.cn/archive
+
+# 4. 动态接口
+curl -s 'https://blog.hcbu.cn/api/visitor?debug=1'
+curl -s 'https://blog.hcbu.cn/api/meting?type=playlist&id=18003789006&limit=3'
+curl -s 'https://blog.hcbu.cn/api/lyric?id=347230'
+curl -s 'https://blog.hcbu.cn/api/fcircle' | head -c 300
+
+# 5. 证书与跳转
+curl -sI http://blog.hcbu.cn/      # 应为 301 → https
+openssl s_client -connect blog.hcbu.cn:443 -servername blog.hcbu.cn </dev/null 2>/dev/null | openssl x509 -noout -dates
+```
+
+浏览器里再确认：
+
+- [ ] 首页、文章、归档、标签、分类、友链、朋友圈、碎碎念都能打开
+- [ ] 音乐胶囊能展开、播放、显示歌词
+- [ ] 公告区显示真实归属地（不是荷兰/阿姆斯特丹）
+- [ ] 最近评论不是全部“刚刚”
+- [ ] 代码块横向滚动时行号不遮挡首字符
+- [ ] 手机宽度下底部胶囊不挡返回顶部按钮
+
+---
+
+## 10. 常见故障排查
+
+### 502 Bad Gateway
+
+```bash
+systemctl status blog
+journalctl -u blog -n 100 --no-pager
+ss -lntp | grep 3000
+```
+
+- 服务没起来 → 看 Node 报错（多为 `.output` 缺失、依赖没装、端口占用）
+- 起来了但 Nginx 502 → 检查 `proxy_pass` 端口、SELinux/防火墙、`127.0.0.1` 是否写错
+
+### 418 / 403（Cloudflare）
+
+Cloudflare 返回 418 通常是源站拒绝了 CF 的请求（防火墙/WAF）或源站不可达。先在服务器上 `curl -I http://127.0.0.1:3000` 确认源站正常，再检查安全组与 Cloudflare 的“源站证书”。
+
+### 页面是旧版本
+
+1. Ctrl+F5 强制刷新
+2. Cloudflare → Caching → Purge Everything
+3. 确认 `systemctl status blog` 的启动时间是刚才
+
+### 图片 500 / `sharp` 报错
+
+`@nuxt/image` 默认走 ipx，需要 sharp。重新安装依赖：
+
+```bash
+cd /www/wwwroot/blog-src
+pnpm install --frozen-lockfile
+ls node_modules/sharp
+systemctl restart blog
+```
+
+### 音乐/歌词 502
+
+`/api/meting` 会依次尝试 `api.injahow.cn` 和 `api.qijieya.cn`。都失败时查服务器出网：
+
+```bash
+curl -I 'https://api.injahow.cn/meting/?server=netease&type=playlist&id=18003789006'
+```
+
+国内机器访问网易云可能被限流，属正常波动；接口有 30 分钟缓存，恢复后会自动好转。
+
+### 朋友圈一直“抓取中”
+
+```bash
+time curl -s 'http://127.0.0.1:3000/api/fcircle?refresh=1' >/dev/null
+```
+
+超过 60 秒说明友链里有站点响应太慢。当前实现已限制单站 5 秒、分批并发；如仍超时，精简 `app/feeds.ts` 中失效的订阅源。
+
+### 构建 OOM（`Killed` / `JavaScript heap out of memory`）
+
+```bash
+free -h
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+NODE_OPTIONS=--max-old-space-size=1536 pnpm build
+```
+
+### Windows 构建后上传，Linux 启动报 `invalid ELF header`
+
+原生模块平台不匹配。删掉本机 `.output`，在服务器上重新 `pnpm build`。
+
+---
+
+## 11. 安全与性能建议
+
+- **不要暴露 3000 端口**，只让 Nginx 访问。
+- 定期 `apt upgrade`，尤其 OpenSSL / Nginx / Node。
+- Cloudflare 开 **Full (Strict)**；证书续签 dry-run 每季度跑一次。
+- 给 `journalctl` 设上限，避免日志吃满磁盘：
+
+  ```bash
+  mkdir -p /etc/systemd/journald.conf.d
+  printf '[Journal]\nSystemMaxUse=200M\n' > /etc/systemd/journald.conf.d/blog.conf
+  systemctl restart systemd-journald
+  ```
+
+- 备份：`content/` 是关键数据，建议 `git push` 或每日 `tar` 到对象存储。
+- Nginx 日志按周切割（`/etc/logrotate.d/nginx` 默认已有）。
+- 服务器时间保持 NTP：`timedatectl set-ntp true`。
+
+---
+
+## 12. 命令速查
+
+```bash
+# 服务
+systemctl restart blog
+journalctl -u blog -f
+curl -s 127.0.0.1:3000/api/health
+
+# 构建
+cd /www/wwwroot/blog-src
+pnpm install --frozen-lockfile
+pnpm build
+bash deploy/update-blog.sh
+
+# Nginx
+nginx -t
+systemctl reload nginx
+tail -f /var/log/nginx/blog.hcbu.cn.error.log
+
+# 证书
+certbot renew --dry-run
+certbot certificates
+
+# 网络
+ss -lntp | grep -E '3000|443|80'
+curl -sI https://blog.hcbu.cn/
+```

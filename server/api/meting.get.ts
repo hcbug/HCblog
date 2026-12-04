@@ -2,42 +2,30 @@
  * Meting API 代理：浏览器直连受 CORS 限制且不支持 JSONP，由服务端转发。
  * - type: playlist | url | lrc
  * - 内存缓存 30 分钟；主实例失败时自动切换备用实例
+ * - type=url 返回带签名的临时地址，必须 no-store，不能进缓存
  */
 import blogConfig from '~~/blog.config'
+import { createTtlCache } from '../utils/ttl-cache'
 
 const CACHE_TTL = 30 * 60 * 1000
-const CACHE_MAX = 200
+const CACHE_MAX = 100
+/** 单次歌单最多取 1000 首，防止构造超大 limit 拖垮上游 */
+const MAX_LIMIT = 1000
 
-interface CacheEntry {
-	data: unknown
-	at: number
+const cache = createTtlCache<unknown>({ ttl: CACHE_TTL, max: CACHE_MAX })
+
+/** 去掉末尾斜杠和查询串，避免配置漏写 `/` 时拼出 `//?server=` */
+function normalizeBase(base: string) {
+	return `${base.replace(/[?#].*$/, '').replace(/\/+$/, '')}/`
 }
 
-const cache = new Map<string, CacheEntry>()
-
-const INSTANCES = [
+const INSTANCES = [...new Set([
 	blogConfig.music.apiBase,
 	'https://api.qijieya.cn/meting/',
-]
+].map(normalizeBase))]
 
-function readCache(key: string): unknown | undefined {
-	const hit = cache.get(key)
-	if (!hit)
-		return undefined
-	if (Date.now() - hit.at >= CACHE_TTL) {
-		cache.delete(key)
-		return undefined
-	}
-	return hit.data
-}
-
-function writeCache(key: string, data: unknown) {
-	if (cache.size >= CACHE_MAX) {
-		const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-		if (oldest)
-			cache.delete(oldest[0])
-	}
-	cache.set(key, { data, at: Date.now() })
+function cacheHeader(type: string) {
+	return type === 'url' ? 'no-store' : 'public, max-age=1800'
 }
 
 export default defineEventHandler(async (event) => {
@@ -47,16 +35,21 @@ export default defineEventHandler(async (event) => {
 	if (!['playlist', 'url', 'lrc'].includes(type) || !/^\d{1,12}$/.test(id))
 		throw createError({ statusCode: 400, statusMessage: '非法参数' })
 
-	const key = `${type}:${id}`
-	const hit = readCache(key)
-	if (hit !== undefined)
+	const limit = Math.min(MAX_LIMIT, Math.max(1, Number(query.limit) || 300))
+	// 歌单结果与 limit 相关，缓存 key 必须带上，否则先请求 100 首会污染 300 首的结果
+	const key = type === 'playlist' ? `${type}:${id}:${limit}` : `${type}:${id}`
+
+	const hit = cache.get(key)
+	if (hit !== undefined) {
+		setHeader(event, 'Cache-Control', cacheHeader(type))
 		return hit
+	}
 
 	for (const base of INSTANCES) {
 		try {
 			let url = `${base}?server=netease&type=${type}&id=${id}`
 			if (type === 'playlist')
-				url += `&limit=${Number(query.limit) || 300}`
+				url += `&limit=${limit}`
 			const res = await fetch(url, {
 				// type=url 时上游返回 302 重定向，手动取 Location 即可（带签名，不缓存）
 				redirect: 'manual',
@@ -66,26 +59,42 @@ export default defineEventHandler(async (event) => {
 				},
 				signal: AbortSignal.timeout(15_000),
 			})
-			if (type === 'url' && res.status >= 300 && res.status < 400) {
-				setHeader(event, 'Cache-Control', 'no-store')
-				return { url: res.headers.get('location') ?? '' }
+
+			if (type === 'url') {
+				if (res.status >= 300 && res.status < 400) {
+					setHeader(event, 'Cache-Control', 'no-store')
+					return { url: res.headers.get('location') ?? '' }
+				}
+				// 少数实例会以 200 + JSON 返回直链
+				if (res.ok) {
+					const data = await res.json().catch(() => null) as { url?: string } | null
+					if (data?.url) {
+						setHeader(event, 'Cache-Control', 'no-store')
+						return { url: data.url }
+					}
+				}
+				continue
 			}
+
 			if (!res.ok)
 				continue
+
 			// type=lrc 上游返回纯文本 LRC，统一包装成 { lyric }
 			if (type === 'lrc') {
 				const text = await res.text()
 				if (!text.trim())
 					continue
-				writeCache(key, { lyric: text })
-				setHeader(event, 'Cache-Control', 'public, max-age=1800')
-				return { lyric: text }
+				const payload = { lyric: text }
+				cache.set(key, payload)
+				setHeader(event, 'Cache-Control', cacheHeader(type))
+				return payload
 			}
+
 			const data = await res.json()
 			if (type === 'playlist' && !Array.isArray(data))
 				continue
-			writeCache(key, data)
-			setHeader(event, 'Cache-Control', 'public, max-age=1800')
+			cache.set(key, data)
+			setHeader(event, 'Cache-Control', cacheHeader(type))
 			return data
 		}
 		catch (e) {

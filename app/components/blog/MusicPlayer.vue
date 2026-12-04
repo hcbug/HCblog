@@ -56,6 +56,7 @@ const rootEl = useTemplateRef<HTMLDivElement>('root')
 const audioEl = useTemplateRef<HTMLAudioElement>('audio')
 const fillEl = useTemplateRef<HTMLDivElement>('fill')
 const thumbEl = useTemplateRef<HTMLDivElement>('thumb')
+const progressEl = useTemplateRef<HTMLDivElement>('progress')
 const curTimeEl = useTemplateRef<HTMLSpanElement>('cur-time')
 const durEl = useTemplateRef<HTMLSpanElement>('dur')
 const lineFillEl = useTemplateRef<HTMLDivElement>('line-fill')
@@ -483,6 +484,12 @@ function onTimeUpdate() {
 		lineFillEl.value.style.transform = `scaleX(${Math.min(1, currentSec / duration)})`
 	if (ringEl.value && duration > 0)
 		ringEl.value.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - Math.min(1, currentSec / duration)))
+	if (progressEl.value && duration > 0) {
+		// 进度条是 role="slider"，把当前值同步给读屏软件
+		const percent = Math.round(Math.min(1, currentSec / duration) * 100)
+		progressEl.value.setAttribute('aria-valuenow', String(percent))
+		progressEl.value.setAttribute('aria-valuetext', `${formatTime(currentSec)} / ${formatTime(duration)}`)
+	}
 
 	// 歌词行与逐字位置只在跨行/跨字时更新
 	let index = -1
@@ -823,10 +830,14 @@ onBeforeUnmount(() => {
 						<div class="progress-row">
 							<span ref="cur-time" class="time-label">0:00</span>
 							<div
+								ref="progress"
 								class="progress"
 								role="slider"
 								tabindex="0"
 								aria-label="播放进度，左右方向键微调"
+								aria-valuemin="0"
+								aria-valuemax="100"
+								aria-valuenow="0"
 								@pointerdown="onProgressDown"
 								@pointermove="onProgressMove"
 								@pointerup="onProgressUp"

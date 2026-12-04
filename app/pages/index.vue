@@ -21,11 +21,21 @@ watch(category, () => {
 
 useSeoMeta({ title: () => (page.value > 1 ? `第${page.value}页` : '') })
 
-const listRecommended = computed(() => orderBy(
-	listRaw.value.filter(item => item.recommend !== null),
-	['recommend', 'date'],
-	['desc'],
-))
+const listRecommended = computed(() => {
+	// 显式设置 recommend 且带封面的文章优先；没有推荐时退化为最新 4 篇带封面的文章
+	const recommended = orderBy(
+		listRaw.value.filter(item => typeof item.recommend === 'number' && item.image),
+		['recommend', 'date'],
+		['desc'],
+	)
+	if (recommended.length)
+		return recommended
+	return orderBy(
+		listRaw.value.filter(item => item.image),
+		['date'],
+		['desc'],
+	).slice(0, 4)
+})
 
 const { data: previewCount } = useAsyncData(
 	'previews:count',

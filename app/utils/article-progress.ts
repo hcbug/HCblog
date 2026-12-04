@@ -5,8 +5,9 @@
  * - 文章页以正文 `.article` 为准（不含评论区），其他页面退回 #main-content
  */
 export function getArticleScrollProgress(): number {
+	const scrollY = window.scrollY
 	const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
-	if (maxScroll <= 0 || window.scrollY >= maxScroll - 2)
+	if (maxScroll <= 0 || scrollY >= maxScroll - 2)
 		return 1
 
 	const article = document.querySelector<HTMLElement>('.article:not(.speak-body)')
@@ -15,9 +16,10 @@ export function getArticleScrollProgress(): number {
 	if (!target)
 		return 0
 
-	const rect = target.getBoundingClientRect()
-	const bottom = rect.top + window.scrollY + target.offsetHeight
+	// 只读一次 rect：rect.bottom + scrollY 即文章末尾的文档坐标，
+	// 比 rect.top + offsetHeight 少一次强制排版
+	const bottom = target.getBoundingClientRect().bottom + scrollY
 	if (bottom <= 0)
 		return 0
-	return Math.min(1, Math.max(0, window.scrollY / bottom))
+	return Math.min(1, Math.max(0, scrollY / bottom))
 }

@@ -89,10 +89,13 @@ function relTime(createdMs: number): string {
 }
 
 /** 等待全局 twikoo 脚本加载完成 */
+let disposed = false
 function waitTwikoo(timeout = 8000): Promise<boolean> {
 	return new Promise((resolve) => {
 		const started = Date.now()
 		const check = () => {
+			if (disposed)
+				return resolve(false)
 			if ((window as any).twikoo)
 				return resolve(true)
 			if (Date.now() - started > timeout)
@@ -149,6 +152,9 @@ function onAvatarError(payload: string | Event) {
 }
 
 onMounted(loadComments)
+onBeforeUnmount(() => {
+	disposed = true
+})
 </script>
 
 <template>

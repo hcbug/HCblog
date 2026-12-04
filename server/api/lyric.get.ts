@@ -3,6 +3,7 @@
  * - 返回 lrc / tlyric / yrc（逐字歌词，官方接口仍在返回时）原始文本
  * - 内存缓存 30 分钟，降低官方接口压力
  */
+import { createTtlCache } from '../utils/ttl-cache'
 
 const LRC_TTL = 30 * 60 * 1000
 const LRC_MAX = 300
@@ -13,41 +14,18 @@ interface LyricPayload {
 	yrc?: string
 }
 
-interface CacheEntry {
-	data: LyricPayload
-	at: number
-}
-
-const cache = new Map<string, CacheEntry>()
-
-function readCache(id: string): LyricPayload | null {
-	const hit = cache.get(id)
-	if (!hit)
-		return null
-	if (Date.now() - hit.at >= LRC_TTL) {
-		cache.delete(id)
-		return null
-	}
-	return hit.data
-}
-
-function writeCache(id: string, data: LyricPayload) {
-	if (cache.size >= LRC_MAX) {
-		const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-		if (oldest)
-			cache.delete(oldest[0])
-	}
-	cache.set(id, { data, at: Date.now() })
-}
+const cache = createTtlCache<LyricPayload>({ ttl: LRC_TTL, max: LRC_MAX })
 
 export default defineEventHandler(async (event) => {
 	const id = String(getQuery(event).id ?? '')
 	if (!/^\d{1,12}$/.test(id))
 		throw createError({ statusCode: 400, statusMessage: '非法歌曲 ID' })
 
-	const hit = readCache(id)
-	if (hit)
+	const hit = cache.get(id)
+	if (hit) {
+		setHeader(event, 'Cache-Control', 'public, max-age=1800')
 		return hit
+	}
 
 	try {
 		const url = `https://music.163.com/api/song/lyric?id=${id}&lv=-1&kv=-1&tv=-1`
@@ -71,7 +49,7 @@ export default defineEventHandler(async (event) => {
 		}
 		if (!data.lyric && !data.yrc)
 			throw new Error('歌词为空')
-		writeCache(id, data)
+		cache.set(id, data)
 		setHeader(event, 'Cache-Control', 'public, max-age=1800')
 		return data
 	}

@@ -40,6 +40,7 @@ onMounted(() => {
 		ringEl.value.style.strokeDasharray = String(CIRCUMFERENCE)
 	update()
 	useEventListener(window, 'scroll', requestUpdate, { passive: true })
+	useEventListener(window, 'resize', requestUpdate, { passive: true })
 })
 </script>
 

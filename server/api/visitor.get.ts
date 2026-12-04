@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3'
 import { getRequestHeaders, getRequestIP } from 'h3'
 import blogConfig from '~~/blog.config'
+import { createSingleFlight, createTtlCache } from '../utils/ttl-cache'
 
 /**
  * 访客问候：服务端解析访客 IP 归属地，拼出带地区梗的欢迎语。
@@ -9,13 +10,15 @@ import blogConfig from '~~/blog.config'
  * - 响应因人而异，不允许 CDN 缓存（no-store），防止 A 访客的文案被缓存给 B 看
  *
  * IP 提取（关键）：
- * 站点链路是 访客 → Cloudflare → Vercel，此时 x-forwarded-for 里是 Cloudflare
- * 边缘节点 IP（阿姆斯特丹），会把访客误判成 Netherlands。
- * 因此优先读取 CDN 提供的真实客户端 IP 头，再回退到 x-forwarded-for 链。
+ * 站点链路是 访客 → Cloudflare → Nginx → Node，Nginx 已用 realip 模块把
+ * CF-Connecting-IP 还原成访客 IP 并写入 $remote_addr。这里优先读取 CDN /
+ * 反代提供的真实 IP 头，再回退到 x-forwarded-for 链与 socket。
  */
 
 const GEO_TTL = 30 * 60 * 1000
 const GEO_MAX = 500
+/** 查询失败只缓存 5 分钟，避免一次网络抖动让访客半小时都看到兜底文案 */
+const GEO_FAIL_TTL = 5 * 60 * 1000
 
 interface Geo {
 	nation: string
@@ -25,12 +28,14 @@ interface Geo {
 	lat?: number
 }
 
-interface CacheEntry {
-	text: string
-	at: number
-}
-
-const cache = new Map<string, CacheEntry>()
+const geoCache = createTtlCache<Geo | null>({ ttl: GEO_TTL, max: GEO_MAX })
+const lookupGeo = createSingleFlight()
+/** 时区格式化器只创建一次，避免每个请求都构造 Intl 实例 */
+const hourFormatter = new Intl.DateTimeFormat('en-GB', {
+	hour: '2-digit',
+	hour12: false,
+	timeZone: blogConfig.timeZone,
+})
 
 function isPrivateIp(ip: string): boolean {
 	return !ip
@@ -81,24 +86,24 @@ function resolveClientIp(event: H3Event): { ip: string, source: string } {
 	return { ip: '', source: 'none' }
 }
 
-function readCache(key: string) {
-	const hit = cache.get(key)
-	if (!hit)
-		return null
-	if (Date.now() - hit.at >= GEO_TTL) {
-		cache.delete(key)
-		return null
-	}
-	return hit.text
-}
+/**
+ * 查询归属地：内存缓存 → single-flight 上游查询。
+ * 只缓存 Geo（而不是拼好的问候语），这样「上午好/晚上好」始终按当前时间生成。
+ */
+async function resolveGeo(ip: string): Promise<{ geo: Geo | null, cached: boolean }> {
+	if (!ip)
+		return { geo: null, cached: false }
 
-function writeCache(key: string, text: string) {
-	if (cache.size >= GEO_MAX) {
-		const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
-		if (oldest)
-			cache.delete(oldest[0])
-	}
-	cache.set(key, { text, at: Date.now() })
+	const hit = geoCache.get(ip)
+	if (hit !== undefined)
+		return { geo: hit, cached: true }
+
+	const geo = await lookupGeo(`geo:${ip}`, async () => {
+		const result = await lookupIpSb(ip) ?? await lookupIpApiCo(ip)
+		geoCache.set(ip, result, result ? GEO_TTL : GEO_FAIL_TTL)
+		return result
+	})
+	return { geo, cached: false }
 }
 
 function distanceKm(aLng: number, aLat: number, bLng: number, bLat: number) {
@@ -311,11 +316,7 @@ function timeGreet(hour: number): string {
 
 function compose(geo: Geo | null): string {
 	const { home, fallback } = blogConfig.visitor
-	const hour = Number(new Intl.DateTimeFormat('en-GB', {
-		hour: '2-digit',
-		hour12: false,
-		timeZone: blogConfig.timeZone,
-	}).format(new Date()))
+	const hour = Number(hourFormatter.format(new Date()))
 
 	const greet = timeGreet(Number.isFinite(hour) ? hour : 12)
 	if (!geo)
@@ -343,20 +344,27 @@ export default defineEventHandler(async (event) => {
 	const { ip, source } = resolveClientIp(event)
 	const debug = getQuery(event).debug === '1'
 
+	// 响应因人而异，不允许浏览器/CDN 缓存，防止 A 访客的文案被缓存给 B 看
+	setHeader(event, 'Cache-Control', 'no-store')
+
 	// 私网/环回地址直接兜底，不浪费第三方接口额度
 	const isPrivate = isPrivateIp(ip)
+	const { geo, cached } = isPrivate
+		? { geo: null, cached: true }
+		: await resolveGeo(ip)
 
-	const key = ip || 'anon'
-	const hit = readCache(key)
-	if (hit)
-		return debug ? { text: hit, debug: { ip, source } } : { text: hit }
-
-	const geo = isPrivate
-		? null
-		: await lookupIpSb(ip) ?? await lookupIpApiCo(ip)
 	const text = compose(geo)
-	writeCache(key, text)
 
-	setHeader(event, 'Cache-Control', 'no-store')
-	return debug ? { text, debug: { ip, source } } : { text }
+	if (debug) {
+		return {
+			text,
+			debug: {
+				ip,
+				source,
+				private: isPrivate,
+				cached,
+			},
+		}
+	}
+	return { text }
 })

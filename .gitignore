@@ -1,5 +1,6 @@
 # Nuxt dev/build outputs
 .output
+.output.prev
 .data
 .nuxt
 .nitro
@@ -8,6 +9,14 @@ dist
 
 # Node dependencies
 node_modules
+
+# 本地构建辅助（不要提交）
+.tools
+.npm-cache
+.pnpm-store
+.pnpm-home
+.pnpm-data
+.pnpm-cache
 
 # Logs
 logs

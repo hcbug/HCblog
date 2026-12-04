@@ -1,17 +1,22 @@
 import type { FeedEntry } from '~/types/feed'
 import blogConfig from '~~/blog.config'
+import feeds from '~/feeds'
+import { createSingleFlight, createTtlCache } from '../utils/ttl-cache'
+
 /**
  * 朋友圈：抓取友链中博客的订阅源最新文章。
  * - 数据源为 app/feeds.ts 中配置了 feed 的友链
  * - 服务端内存缓存 60 分钟，可用 ?refresh=1 强制刷新
+ * - 并发请求只抓取一次；抓取失败时回退到上一次成功的数据（stale）
  * - 客户端另有 localStorage 缓存，见 /fcircle 页面
  */
-import feeds from '~/feeds'
 
 const CACHE_TTL = 60 * 60 * 1000
 const FEED_TIMEOUT = 5000
 const BATCH_SIZE = 10
 const MAX_POSTS_PER_SITE = 8
+const MAX_FEED_BYTES = 512 * 1024
+const MAX_SUMMARY_LENGTH = 160
 
 interface FcirclePost {
 	title: string
@@ -27,28 +32,38 @@ interface FcircleSite {
 	posts: FcirclePost[]
 }
 
-interface CacheEntry {
-	data: FcircleSite[]
-	at: number
+interface FcircleStats {
+	sites: number
+	posts: number
+	failed: number
 }
 
-const cache = new Map<string, CacheEntry>()
+interface FcirclePayload {
+	sites: FcircleSite[]
+	stats: FcircleStats
+	generatedAt: number
+	stale?: boolean
+}
 
-function readCache(): FcircleSite[] | null {
-	const hit = cache.get('all')
-	if (!hit)
-		return null
-	if (Date.now() - hit.at >= CACHE_TTL) {
-		cache.delete('all')
-		return null
-	}
-	return hit.data
+const cache = createTtlCache<FcirclePayload>({ ttl: CACHE_TTL, max: 4 })
+const crawlAll = createSingleFlight()
+/** 最近一次成功结果，缓存过期或上游全挂时兜底 */
+let lastGood: FcirclePayload | null = null
+
+function isHttpUrl(url: string): boolean {
+	return /^https?:\/\//i.test(url)
+}
+
+function safeFromCodePoint(code: number): string {
+	if (!Number.isInteger(code) || code <= 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+		return ''
+	return String.fromCodePoint(code)
 }
 
 function decodeEntities(text: string): string {
 	return text
-		.replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-		.replace(/&#x([\da-f]+);/gi, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
+		.replace(/&#(\d+);/g, (_, code: string) => safeFromCodePoint(Number(code)))
+		.replace(/&#x([\da-f]+);/gi, (_, code: string) => safeFromCodePoint(Number.parseInt(code, 16)))
 		.replace(/&amp;/g, '&')
 		.replace(/&lt;/g, '<')
 		.replace(/&gt;/g, '>')
@@ -57,9 +72,15 @@ function decodeEntities(text: string): string {
 		.replace(/&nbsp;/g, ' ')
 }
 
+/** 去标签、去脚本样式、解 CDATA 与实体，得到可安全插入的纯文本 */
 function stripHtml(html: string): string {
-	return decodeEntities(html)
+	if (!html)
+		return ''
+	const text = html
+		.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1')
+		.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
 		.replace(/<[^>]+>/g, ' ')
+	return decodeEntities(text)
 		.replace(/\s+/g, ' ')
 		.trim()
 }
@@ -69,6 +90,15 @@ function parseDate(raw?: string): number {
 		return 0
 	const time = Date.parse(raw)
 	return Number.isFinite(time) ? time : 0
+}
+
+function makeSummary(raw?: string): string | undefined {
+	const text = raw ? stripHtml(raw) : ''
+	if (!text)
+		return undefined
+	return text.length > MAX_SUMMARY_LENGTH
+		? `${text.slice(0, MAX_SUMMARY_LENGTH)}…`
+		: text
 }
 
 /** 轻量 RSS / Atom 解析，避免引入重量级 XML 依赖 */
@@ -81,16 +111,18 @@ function parseFeedXml(xml: string): FcirclePost[] {
 		for (const match of xml.matchAll(entryRe)) {
 			const block = match[1] ?? ''
 			const title = stripHtml(block.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '')
-			const linkMatch = block.match(/<link[^>]*href=["']([^"']+)["'][^>]*>/i) ?? block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)
+			const linkMatch = block.match(/<link[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*>/i)
+				?? block.match(/<link[^>]*href=["']([^"']+)["'][^>]*>/i)
+				?? block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)
 			const link = decodeEntities(linkMatch?.[1]?.trim() ?? '')
 			const dateRaw = block.match(/<(?:published|updated)[^>]*>([\s\S]*?)<\/(?:published|updated)>/i)?.[1]
 			const summaryRaw = block.match(/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/i)?.[1]
-			if (title && link) {
+			if (title && isHttpUrl(link)) {
 				posts.push({
 					title,
 					link,
 					date: parseDate(dateRaw),
-					summary: summaryRaw ? stripHtml(summaryRaw).slice(0, 200) : undefined,
+					summary: makeSummary(summaryRaw),
 				})
 			}
 		}
@@ -103,12 +135,12 @@ function parseFeedXml(xml: string): FcirclePost[] {
 			const link = decodeEntities(block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1]?.trim() ?? '')
 			const dateRaw = block.match(/<(?:pubDate|dc:date)[^>]*>([\s\S]*?)<\/(?:pubDate|dc:date)>/i)?.[1]
 			const summaryRaw = block.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1]
-			if (title && link) {
+			if (title && isHttpUrl(link)) {
 				posts.push({
 					title,
 					link,
 					date: parseDate(dateRaw),
-					summary: summaryRaw ? stripHtml(summaryRaw).slice(0, 200) : undefined,
+					summary: makeSummary(summaryRaw),
 				})
 			}
 		}
@@ -120,11 +152,15 @@ async function fetchFeedXml(feedUrl: string): Promise<string | null> {
 	try {
 		const res = await fetch(feedUrl, {
 			headers: { 'user-agent': 'FcircleBot/1.0 (+blog.hcbu.cn)' },
+			redirect: 'follow',
 			signal: AbortSignal.timeout(FEED_TIMEOUT),
 		})
 		if (!res.ok)
 			return null
-		return await res.text()
+		const contentLength = Number(res.headers.get('content-length') ?? 0)
+		if (contentLength > MAX_FEED_BYTES)
+			return null
+		return (await res.text()).slice(0, MAX_FEED_BYTES)
 	}
 	catch {
 		return null
@@ -132,7 +168,7 @@ async function fetchFeedXml(feedUrl: string): Promise<string | null> {
 }
 
 async function crawlSite(entry: FeedEntry): Promise<FcircleSite | null> {
-	if (!entry.feed)
+	if (!entry.feed || !isHttpUrl(entry.feed))
 		return null
 	const xml = await fetchFeedXml(entry.feed)
 	if (!xml)
@@ -150,15 +186,25 @@ async function crawlSite(entry: FeedEntry): Promise<FcircleSite | null> {
 	}
 }
 
-export default defineEventHandler(async (event) => {
-	const force = getQuery(event).refresh === '1'
-	const hit = !force ? readCache() : null
-	if (hit)
-		return { sites: hit, generatedAt: Date.now() }
-
-	const entries = feeds
+/** 可抓取的友链：去重、过滤掉本站与非 http(s) 订阅源 */
+function getFeedEntries(): FeedEntry[] {
+	const seen = new Set<string>()
+	return feeds
 		.flatMap(group => group.entries)
-		.filter(entry => entry.feed && !entry.link.includes(blogConfig.url))
+		.filter((entry) => {
+			if (!entry.feed || !isHttpUrl(entry.feed))
+				return false
+			if (entry.link?.includes(blogConfig.url))
+				return false
+			if (seen.has(entry.feed))
+				return false
+			seen.add(entry.feed)
+			return true
+		})
+}
+
+async function buildPayload(): Promise<FcirclePayload> {
+	const entries = getFeedEntries()
 
 	// 分批并发抓取，避免一次打爆所有友链
 	const sites: FcircleSite[] = []
@@ -168,18 +214,51 @@ export default defineEventHandler(async (event) => {
 		sites.push(...results.filter((site): site is FcircleSite => site !== null))
 	}
 
-	if (sites.length)
-		cache.set('all', { data: sites, at: Date.now() })
-
-	const stats = {
-		sites: sites.length,
-		posts: sites.reduce((sum, site) => sum + site.posts.length, 0),
-		failed: entries.length - sites.length,
+	const payload: FcirclePayload = {
+		sites,
+		stats: {
+			sites: sites.length,
+			posts: sites.reduce((sum, site) => sum + site.posts.length, 0),
+			failed: entries.length - sites.length,
+		},
+		generatedAt: Date.now(),
 	}
 
-	return {
-		sites,
-		stats,
+	// 只有抓到内容才落缓存，避免把一次空结果缓存一小时
+	if (sites.length) {
+		lastGood = payload
+		cache.set('all', payload)
+	}
+	return payload
+}
+
+export default defineEventHandler(async (event) => {
+	const force = getQuery(event).refresh === '1'
+	setHeader(event, 'Cache-Control', force
+		? 'no-store'
+		: 'public, max-age=60, s-maxage=300, stale-while-revalidate=600')
+
+	if (!force) {
+		const hit = cache.get('all')
+		if (hit)
+			return hit
+	}
+
+	const payload = await crawlAll('fcircle', buildPayload).catch((e) => {
+		console.warn('朋友圈抓取失败', e)
+		return null
+	})
+
+	if (payload?.sites.length)
+		return payload
+
+	// 抓取失败或全部为空：回退到上一次成功的数据
+	if (lastGood)
+		return { ...lastGood, stale: true }
+
+	return payload ?? {
+		sites: [],
+		stats: { sites: 0, posts: 0, failed: 0 },
 		generatedAt: Date.now(),
 	}
 })

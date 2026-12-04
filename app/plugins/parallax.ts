@@ -12,18 +12,19 @@ export default defineNuxtPlugin(() => {
 		return
 
 	const targets = new Set<HTMLElement>()
+	/** 已提升为合成层的元素：只在进入视口附近时设置 will-change，离开后释放，避免长页面堆积 GPU 层 */
+	const promoted = new WeakSet<HTMLElement>()
 	let ticking = false
 
 	function add(el: HTMLElement) {
 		if (targets.has(el))
 			return
 		targets.add(el)
-		el.style.willChange = 'transform'
 	}
 
 	function collect(root: ParentNode) {
-		root.querySelectorAll<HTMLElement>('[data-parallax]').forEach(el => add(el))
-		root.querySelectorAll<HTMLElement>('.article img, .speak-body img').forEach(el => add(el))
+		// 合并成一次查询，减少 DOM 遍历
+		root.querySelectorAll<HTMLElement>('[data-parallax], .article img, .speak-body img').forEach(el => add(el))
 	}
 
 	function update() {
@@ -35,8 +36,19 @@ export default defineNuxtPlugin(() => {
 				continue
 			}
 			const rect = el.getBoundingClientRect()
-			// 跳过视口外很远的元素
-			if (rect.bottom < -160 || rect.top > vh + 160)
+			// 视口外很远的元素只维护合成层状态，不做位移计算
+			const inRange = rect.bottom >= -160 && rect.top <= vh + 160
+			if (inRange !== promoted.has(el)) {
+				if (inRange) {
+					promoted.add(el)
+					el.style.willChange = 'transform'
+				}
+				else {
+					promoted.delete(el)
+					el.style.willChange = 'auto'
+				}
+			}
+			if (!inRange)
 				continue
 			const strength = Number(el.dataset.parallax) || 6
 			const center = rect.top + rect.height / 2 - vh / 2
@@ -58,7 +70,7 @@ export default defineNuxtPlugin(() => {
 		new MutationObserver((mutations) => {
 			for (const mutation of mutations) {
 				for (const node of mutation.addedNodes) {
-					if (node instanceof HTMLElement)
+					if (node instanceof HTMLElement && node.isConnected)
 						collect(node)
 				}
 			}

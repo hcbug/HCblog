@@ -12,6 +12,8 @@ const { data: listRaw } = await useAsyncData('posts:categories', () => getArticl
 const { listSorted, isAscending, sortOrder } = useArticleSort(listRaw, { bindDirectionQuery: 'asc', bindOrderQuery: 'sort' })
 
 const category = useRouteQuery('category', undefined)
+const route = useRoute()
+const router = useRouter()
 
 const categories = computed(() => {
 	const count = new Map<string, number>()
@@ -33,8 +35,7 @@ watch(category, () => {
 })
 
 function selectCategory(name?: string) {
-	const router = useRouter()
-	router.push({ query: { ...useRoute().query, category: name || undefined, page: undefined } })
+	router.push({ query: { ...route.query, category: name || undefined, page: undefined } })
 }
 </script>
 

@@ -20,6 +20,7 @@ export default defineEventHandler(async (event) => {
 	}
 
 	const existedPath = new Map()
+	const tagSet = new Set<string>()
 
 	const posts = await queryCollection(event, 'content').all()
 
@@ -79,12 +80,13 @@ export default defineEventHandler(async (event) => {
 
 		// 标签统计
 		const tags = post.tags || []
-		tags.filter((tag: any): tag is string => typeof tag === 'string')
-			.forEach((tag: string) => {
-				if (!stats.tags.includes(tag))
-					stats.tags.push(tag)
-			})
+		tags.forEach((tag: string) => {
+			if (typeof tag === 'string')
+				tagSet.add(tag)
+		})
 	}
+
+	stats.tags = [...tagSet]
 
 	return stats
 })
