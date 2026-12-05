@@ -8,11 +8,49 @@ useSeoMeta({
 const layoutStore = useLayoutStore()
 layoutStore.setAside(['blog-greeting', 'blog-stats', 'blog-log'])
 
-// 碎碎念与文章共用 content 集合，靠路径前缀区分；feed 只收录 posts/% 不受影响
-const { data: speaks } = await useAsyncData('content:speaks', () => queryCollection('content')
-	.where('stem', 'LIKE', 'speaks/%')
-	.order('date', 'DESC')
-	.all(), { default: () => [] })
+// 碎碎念使用单一文件 content/speaks.md，每个条目以「## 日期」开头，正文位于标题之下
+const { data: speakDoc } = await useAsyncData(
+	'content:/speaks',
+	() => queryCollection('content').path('/speaks').first(),
+)
+
+interface SpeakEntry {
+	date: string
+	value: { body: { type: 'root', children: unknown[], props: Record<string, unknown> } }
+}
+
+/** 提取节点内的纯文本 */
+function nodeText(node: any): string {
+	if (node?.type === 'text')
+		return node.value ?? ''
+	if (Array.isArray(node?.children))
+		return node.children.map(nodeText).join('')
+	return ''
+}
+
+const speaks = computed<SpeakEntry[]>(() => {
+	const children = (speakDoc.value?.body?.children ?? []) as any[]
+	const list: { date: string, children: unknown[] }[] = []
+	let current: { date: string, children: unknown[] } | null = null
+
+	for (const node of children) {
+		if (node?.type === 'element' && node?.tag === 'h2') {
+			current = { date: nodeText(node).trim(), children: [] }
+			list.push(current)
+		}
+		else if (current) {
+			current.children.push(node)
+		}
+	}
+
+	return list
+		.filter(entry => entry.children.length)
+		.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+		.map(entry => ({
+			date: entry.date,
+			value: { body: { type: 'root', children: entry.children, props: {} } },
+		}))
+})
 </script>
 
 <template>
@@ -31,45 +69,23 @@ const { data: speaks } = await useAsyncData('content:speaks', () => queryCollect
 		</p>
 	</header>
 
-	<p v-if="!speaks?.length" class="hint">
+	<p v-if="!speaks.length" class="hint">
 		还没有碎碎念，敬请期待。
 	</p>
 
 	<div v-else class="speaks-masonry">
-		<article v-for="speak in speaks" :key="speak.path" class="speak-card card upraise">
-			<!-- 封面图：容器裁剪，图片带视差（data-parallax 为最大位移 px） -->
-			<div v-if="speak.image" class="speak-cover">
-				<NuxtImg
-					class="cover-img"
-					:src="speak.image"
-					alt=""
-					loading="lazy"
-					referrerpolicy="no-referrer"
-					data-parallax="14"
-				/>
-			</div>
-
+		<article v-for="(speak, index) in speaks" :key="index" class="speak-card card upraise">
 			<div class="card-main">
-				<ContentRenderer class="speak-body article" :value="speak" />
+				<ContentRenderer class="speak-body article" :value="speak.value" />
 			</div>
 
 			<footer class="card-foot">
-				<span class="site-info">
-					<NuxtImg
-						class="site-avatar"
-						:src="appConfig.author.avatar"
-						:alt="`${appConfig.author.name} 的头像`"
-						width="20"
-						height="20"
-						loading="lazy"
-						referrerpolicy="no-referrer"
-					/>
-					<span class="site-name">{{ appConfig.author.name }}</span>
-				</span>
-				<UtilDate class="speak-time" :date="speak.date" relative />
+				<UtilDate class="speak-time" :date="speak.date" format="date" />
 			</footer>
 		</article>
 	</div>
+
+	<PostComment />
 </section>
 </template>
 
@@ -128,20 +144,6 @@ const { data: speaks } = await useAsyncData('content:speaks', () => queryCollect
 	border-radius: 0.8rem;
 	break-inside: avoid;
 
-	.speak-cover {
-		overflow: hidden;
-		height: 11em;
-		margin: -0.7em -0.9em 0.6em;
-		border-radius: 0.5rem;
-
-		.cover-img {
-			width: 100%;
-			height: 130%;
-			margin-top: -15%;
-			object-fit: cover;
-		}
-	}
-
 	.card-main {
 		// 卡片内复用文章排版，但去掉 .article 自带的外边距
 		:deep(.article) {
@@ -152,38 +154,12 @@ const { data: speaks } = await useAsyncData('content:speaks', () => queryCollect
 
 	.card-foot {
 		display: flex;
-		gap: 0.5em;
-		align-items: center;
-		justify-content: space-between;
+		justify-content: flex-end;
 		margin-top: 0.6em;
 		padding-top: 0.5em;
 		border-top: 1px solid var(--c-border);
 
-		.site-info {
-			display: flex;
-			gap: 0.4em;
-			align-items: center;
-			min-width: 0;
-
-			.site-avatar {
-				flex-shrink: 0;
-				width: 1.4em;
-				height: 1.4em;
-				border-radius: 50%;
-				object-fit: cover;
-			}
-
-			.site-name {
-				overflow: hidden;
-				font-size: 0.8em;
-				white-space: nowrap;
-				text-overflow: ellipsis;
-				color: var(--c-text-2);
-			}
-		}
-
 		.speak-time {
-			flex-shrink: 0;
 			font-size: 0.75em;
 			color: var(--c-text-3);
 		}
