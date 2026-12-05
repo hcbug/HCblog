@@ -725,6 +725,74 @@ pyftsubset ./AlimamaFangYuanTi.ttf --text=Header文本 --flavor=woff2
 ````
 :::
 
+### Hdr（HDR 文字与 HDR 图片）
+
+> 用 PQ 曲线实时生成带 `cICP` 元数据的 PNG，再配合 `background-clip: text` 按字形裁剪，让文字亮过 `#fff`。原理与踩坑记录见 [用 HDR 技术让网页里的字更亮](https://blog.sfkm.me/p/web-hdr-lyrics)。
+
+普通网页里 `#fff` 就是亮度上限，而 HDR 屏幕能把图片里的高光推到 1000 nits 以上。所以这里换了个思路：不用颜色写字，而是用一张「亮光图片」当墨。像素值按 PQ（SMPTE ST 2084）编码，`cICP` 块声明 BT.2020 + PQ，浏览器就会把它当成 HDR 光源渲染，再用 `background-clip: text` 只留下字形那一块——于是字本身比白色还亮。
+
+::tab{:tabs='["组件","语法"]'}
+#tab1
+下面三行分别是 **2×、4×、8× SDR 白**（约 406 / 812 / 1624 nits）。需要支持 HDR 的屏幕，并在系统里开启 HDR 才能看出差别；普通屏幕会按普通白色显示。
+
+- :hdr[两倍亮]{times="2"}，适合标题里的重点高光。
+- :hdr[四倍亮]{times="4"}，歌词和正文里最常用的「发光字」。
+- :hdr[八倍亮，亮瞎眼]{times="8"}，留给点题句。
+
+也可以直接指定亮度： :hdr[1200 nits 的光]{nits="1200"}
+
+::hdr-image
+---
+src: https://gitee.com/hcbug/picture1/raw/master/hdr.png
+alt: 藏在白色背景里的 HDR 文字
+caption: 深色模式里它是一块白色底板；切到浅色模式，普通屏幕里这行字几乎隐形，HDR 屏幕上则能看到它比背景亮得多。
+light: true
+---
+::
+
+#tab2
+```mdc
+- :hdr[两倍亮]{times="2"}，适合标题里的重点高光。
+- :hdr[四倍亮]{times="4"}，歌词和正文里最常用的「发光字」。
+- :hdr[八倍亮，亮瞎眼]{times="8"}，留给点题句。
+- :hdr[1200 nits 的光]{nits="1200"}
+
+::hdr-image
+---
+src: https://gitee.com/hcbug/picture1/raw/master/hdr.png
+alt: 藏在白色背景里的 HDR 文字
+caption: 深色模式里它是一块白色底板；切到浅色模式，普通屏幕里这行字几乎隐形，HDR 屏幕上则能看到它比背景亮得多。
+light: true
+---
+::
+```
+::
+
+生成 HDR 图片的核心只有两步（完整实现见 `app/utils/hdr.ts`，实时生成、无需静态资源）：
+
+```ts
+// 1. 把绝对亮度按 PQ 曲线编码成像素值
+function pq(nits: number) {
+  const m1 = 2610 / 16384, m2 = 2523 / 32
+  const c1 = 3424 / 4096, c2 = 2413 / 128, c3 = 2392 / 128
+  const y = Math.min(1, nits / 10000) ** m1
+  return ((c1 + c2 * y) / (1 + c3 * y)) ** m2
+}
+
+// 2. 往 PNG 里塞一个 cICP 块，告诉浏览器这是 HDR：
+//    原色 BT.2020 / 传递函数 PQ / RGB / 全范围
+chunk('cICP', [9, 16, 0, 1])
+```
+
+::alert{type="warning"}
+#title
+两个容易踩的坑
+#default
+- 图片必须 **≥ 2×2**：Safari 会把恰好 1×1 的单帧图片当成 SDR 纯色，直接跳过 HDR 渲染。
+- 用 `background-clip: text` 时**必须同时**把文字设为透明，否则会把整块 HDR 底板铺出来，闪出一块亮瞎眼的白矩形。
+- 图片不能走图片压缩/转码服务，否则 `cICP` 元数据会丢失，所以 `HdrImage` 使用原生 `<img>` 输出。
+::
+
 ### Key
 
 > 按下键时会亮，可以通过 `@press` 配置触发事件，鼠标点击也会触发事件，博客全站搜索框的按键提示使用了这个组件。
