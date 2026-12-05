@@ -77,7 +77,7 @@ export default defineAppConfig({
 				title: '社交',
 				items: [
 					{ icon: 'tabler:brand-github', text: 'hcbug', url: 'https://github.com/hcbug' },
-					{ icon: 'tabler:brand-telegram', text: 'hcbug', url: 'https://t.me/hcbug' },
+					{ icon: 'tabler:brand-steam', text: 'hcbug', url: 'https://steamcommunity.com/id/hcbug/' },
 					{ icon: 'tabler:mail', text: blogConfig.author.email, url: `mailto:${blogConfig.author.email}` },
 				],
 			},
