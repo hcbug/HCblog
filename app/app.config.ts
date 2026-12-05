@@ -119,6 +119,7 @@ export default defineAppConfig({
 				{ icon: 'tabler:tags', text: '标签', url: '/tags' },
 				{ icon: 'tabler:folder', text: '分类', url: '/categories' },
 				{ icon: 'tabler:planet', text: '朋友圈', url: '/fcircle' },
+				{ icon: 'tabler:music', text: '音乐', url: '/music' },
 				{ icon: 'tabler:link', text: '友链', url: '/link' },
 				{ icon: 'tabler:archive', text: '归档', url: '/archive' },
 			],

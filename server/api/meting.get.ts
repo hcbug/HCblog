@@ -1,9 +1,10 @@
 /**
  * Meting API 代理：浏览器直连受 CORS 限制且不支持 JSONP，由服务端转发。
- * - type: playlist | url | lrc
+ * - type: playlist | song | url | lrc
  * - 内存缓存 5 分钟；主实例失败时自动切换备用实例
  * - ?refresh=1 跳过缓存并返回 no-store，改完歌单可立即生效
  * - type=url 返回带签名的临时地址，必须 no-store，不能进缓存
+ * - type=song 用于分享链接（/music?id=）里歌曲不在歌单时的元信息补全
  */
 import blogConfig from '~~/blog.config'
 import { createTtlCache } from '../utils/ttl-cache'
@@ -36,7 +37,7 @@ export default defineEventHandler(async (event) => {
 	const type = String(query.type ?? '')
 	const id = String(query.id ?? '')
 	const refresh = String(query.refresh ?? '') === '1' || String(query.refresh ?? '') === 'true'
-	if (!['playlist', 'url', 'lrc'].includes(type) || !/^\d{1,12}$/.test(id))
+	if (!['playlist', 'song', 'url', 'lrc'].includes(type) || !/^\d{1,12}$/.test(id))
 		throw createError({ statusCode: 400, statusMessage: '非法参数' })
 
 	const limit = Math.min(MAX_LIMIT, Math.max(1, Number(query.limit) || 300))
