@@ -1,0 +1,445 @@
+<script setup lang="ts">
+/**
+ * 播放列表抽屉：桌面从右侧滑出，移动端从底部升起。
+ * 直接读共享歌单，点歌走 store.playAt，不掺杂播放器逻辑。
+ */
+const props = defineProps<{
+	open: boolean
+}>()
+
+const emit = defineEmits<{
+	close: []
+}>()
+
+const store = useMusicStore()
+const { songs, currentIdx, playing, status } = storeToRefs(store)
+
+const closeBtn = useTemplateRef<HTMLButtonElement>('closeBtn')
+let lastFocused: HTMLElement | null = null
+
+watch(() => props.open, async (open) => {
+	if (open) {
+		lastFocused = document.activeElement as HTMLElement | null
+		await nextTick()
+		closeBtn.value?.focus()
+	}
+	else {
+		if (lastFocused?.isConnected)
+			lastFocused.focus()
+		lastFocused = null
+	}
+})
+
+useEventListener('keydown', (e) => {
+	if (e.key === 'Escape' && props.open) {
+		e.stopPropagation()
+		emit('close')
+	}
+})
+
+function pick(index: number) {
+	store.playAt(index)
+	emit('close')
+}
+</script>
+
+<template>
+<Transition name="playlist-mask">
+	<div v-if="open" class="playlist-mask" @click="emit('close')" />
+</Transition>
+
+<Transition name="playlist-panel">
+	<aside v-if="open" class="playlist-panel" role="dialog" aria-modal="true" aria-label="播放列表">
+		<span class="panel-grab" aria-hidden="true" />
+
+		<header class="playlist-head">
+			<p class="head-title">
+				<Icon name="tabler:playlist" />
+				<span>播放列表</span>
+				<span v-if="songs.length" class="head-count">{{ songs.length }}</span>
+			</p>
+			<button ref="closeBtn" type="button" class="head-close" aria-label="关闭播放列表" @click="emit('close')">
+				<Icon name="tabler:x" />
+			</button>
+		</header>
+
+		<div v-if="songs.length" class="playlist-body scrollbar-hidden">
+			<button
+				v-for="(song, index) in songs"
+				:key="song.id"
+				type="button"
+				class="song-item"
+				:class="{ current: index === currentIdx }"
+				:aria-current="index === currentIdx ? 'true' : undefined"
+				@click="pick(index)"
+			>
+				<span class="song-index" aria-hidden="true">
+					<span v-if="index === currentIdx && playing" class="song-eq"><i /><i /><i /></span>
+					<span v-else>{{ index + 1 }}</span>
+				</span>
+				<span class="song-cover" aria-hidden="true">
+					<img v-if="song.pic" :src="song.pic" alt="" loading="lazy" referrerpolicy="no-referrer">
+					<Icon v-else name="tabler:music" />
+				</span>
+				<span class="song-meta">
+					<span class="song-name">{{ song.name }}</span>
+					<span class="song-artist">{{ song.artist }}</span>
+				</span>
+				<Icon v-if="index === currentIdx" class="song-mark" name="tabler:disc" />
+			</button>
+		</div>
+
+		<div v-else-if="status === 'loading'" class="playlist-empty">
+			<p>歌单加载中…</p>
+		</div>
+
+		<div v-else class="playlist-empty">
+			<p>{{ status === 'error' ? '歌单暂时没有加载出来' : '歌单还是空的' }}</p>
+			<button type="button" class="retry-btn" @click="store.loadPlaylist(true)">
+				重试
+			</button>
+		</div>
+
+		<footer class="playlist-foot">
+			<span>{{ songs.length ? `${songs.length} 首歌曲 · 点击直接播放` : 'Meting · 网易云' }}</span>
+		</footer>
+	</aside>
+</Transition>
+</template>
+
+<style lang="scss" scoped>
+.playlist-mask {
+	position: fixed;
+	inset: 0;
+	background: rgb(4 6 14 / 55%);
+	backdrop-filter: blur(0.3rem);
+	z-index: 40;
+}
+
+.playlist-panel {
+	display: flex;
+	flex-direction: column;
+	position: fixed;
+	inset-block: 0;
+	inset-inline-end: 0;
+	width: min(23rem, 92vw);
+	max-height: 100%;
+	border-inline-start: 1px solid rgb(255 255 255 / 10%);
+	box-shadow: -1.5rem 0 3.5rem rgb(2 4 10 / 48%);
+	background: rgb(20 22 30 / 96%);
+	backdrop-filter: blur(1.5rem) saturate(1.15);
+	z-index: 41;
+}
+
+.panel-grab {
+	display: none;
+}
+
+.playlist-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.8rem;
+	padding: 1.1rem 1.1rem 0.8rem;
+}
+
+.head-title {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-size: 0.95rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	color: var(--stage-ink, #F7F8FF);
+
+	.iconify {
+		font-size: 1.2rem;
+		color: var(--stage-accent, #A8C0FF);
+	}
+}
+
+.head-count {
+	padding: 0.12em 0.55em;
+	border-radius: 1em;
+	background: rgb(255 255 255 / 9%);
+	font-size: 0.68rem;
+	font-weight: 500;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.head-close {
+	display: grid;
+	place-items: center;
+	width: 2.1rem;
+	height: 2.1rem;
+	border-radius: 50%;
+	background: rgb(255 255 255 / 7%);
+	font-size: 1.05rem;
+	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
+	transition: background-color 0.2s, color 0.2s;
+
+	&:hover {
+		background: rgb(255 255 255 / 14%);
+		color: var(--stage-ink, #F7F8FF);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
+}
+
+.playlist-body {
+	flex: 1;
+	overflow-y: auto;
+	min-height: 0;
+	padding: 0.2rem 0.6rem 0.6rem;
+	overscroll-behavior: contain;
+}
+
+.song-item {
+	display: flex;
+	align-items: center;
+	gap: 0.7rem;
+	width: 100%;
+	padding: 0.45rem 0.55rem;
+	border-radius: 0.8rem;
+	text-align: start;
+	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
+	transition: background-color 0.18s, color 0.18s;
+
+	&:hover {
+		background: rgb(255 255 255 / 7%);
+		color: var(--stage-ink, #F7F8FF);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: -2px;
+	}
+
+	&.current {
+		background: rgb(168 192 255 / 14%);
+		color: var(--stage-ink, #F7F8FF);
+
+		.song-name {
+			color: var(--stage-accent, #A8C0FF);
+		}
+	}
+}
+
+.song-index {
+	display: grid;
+	flex-shrink: 0;
+	place-items: center;
+	width: 1.5rem;
+	font-size: 0.72rem;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+	font-variant-numeric: tabular-nums;
+}
+
+.song-eq {
+	display: flex;
+	align-items: flex-end;
+	gap: 0.12rem;
+	height: 0.8rem;
+
+	i {
+		width: 0.14rem;
+		border-radius: 1rem;
+		background: var(--stage-accent, #A8C0FF);
+		animation: eq-bounce 0.9s ease-in-out infinite;
+
+		&:nth-child(1) {
+			height: 55%;
+		}
+
+		&:nth-child(2) {
+			height: 100%;
+			animation-delay: 0.18s;
+		}
+
+		&:nth-child(3) {
+			height: 70%;
+			animation-delay: 0.36s;
+		}
+	}
+}
+
+.song-cover {
+	display: grid;
+	flex-shrink: 0;
+	place-items: center;
+	overflow: hidden;
+	width: 2.35rem;
+	height: 2.35rem;
+	border-radius: 0.55rem;
+	background: rgb(255 255 255 / 8%);
+	font-size: 1.05rem;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+
+	img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+}
+
+.song-meta {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 0.12rem;
+	min-width: 0;
+}
+
+.song-name {
+	overflow: hidden;
+	font-size: 0.86rem;
+	font-weight: 500;
+	line-height: 1.35;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--stage-ink, #F7F8FF);
+}
+
+.song-artist {
+	overflow: hidden;
+	font-size: 0.72rem;
+	line-height: 1.35;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.song-mark {
+	flex-shrink: 0;
+	font-size: 1rem;
+	color: var(--stage-accent, #A8C0FF);
+	animation: disc-spin 6s linear infinite;
+}
+
+.playlist-empty {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.9rem;
+	padding: 2rem;
+	font-size: 0.86rem;
+	text-align: center;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.retry-btn {
+	padding: 0.5em 1.3em;
+	border: 1px solid rgb(255 255 255 / 16%);
+	border-radius: 2em;
+	background: rgb(255 255 255 / 8%);
+	font-size: 0.8rem;
+	color: var(--stage-ink, #F7F8FF);
+	transition: background-color 0.2s;
+
+	&:hover {
+		background: rgb(255 255 255 / 16%);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
+}
+
+.playlist-foot {
+	padding: 0.75rem 1.1rem calc(0.9rem + env(safe-area-inset-bottom));
+	border-top: 1px solid rgb(255 255 255 / 8%);
+	font-size: 0.72rem;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.playlist-mask-enter-active,
+.playlist-mask-leave-active {
+	transition: opacity 0.3s ease;
+}
+
+.playlist-mask-enter-from,
+.playlist-mask-leave-to {
+	opacity: 0;
+}
+
+.playlist-panel-enter-active,
+.playlist-panel-leave-active {
+	transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.playlist-panel-enter-from,
+.playlist-panel-leave-to {
+	transform: translateX(100%);
+}
+
+@keyframes eq-bounce {
+	0%, 100% {
+		transform: scaleY(0.4);
+	}
+
+	50% {
+		transform: scaleY(1);
+	}
+}
+
+@keyframes disc-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (max-width: $breakpoint-mobile) {
+	.playlist-panel {
+		inset-block: auto 0;
+		inset-inline: 0;
+		width: 100%;
+		max-height: 72svh;
+		border-inline-start: none;
+		border-top: 1px solid rgb(255 255 255 / 10%);
+		border-radius: 1.2rem 1.2rem 0 0;
+		box-shadow: 0 -1.5rem 3rem rgb(2 4 10 / 48%);
+	}
+
+	.panel-grab {
+		display: block;
+		flex-shrink: 0;
+		width: 2.6rem;
+		height: 0.28rem;
+		margin: 0.6rem auto 0;
+		border-radius: 1rem;
+		background: rgb(255 255 255 / 22%);
+	}
+
+	.playlist-head {
+		padding-top: 0.7rem;
+	}
+
+	.playlist-panel-enter-from,
+	.playlist-panel-leave-to {
+		transform: translateY(100%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.song-eq i,
+	.song-mark {
+		animation: none;
+	}
+
+	.playlist-panel-enter-active,
+	.playlist-panel-leave-active {
+		transition: opacity 0.2s;
+	}
+
+	.playlist-panel-enter-from,
+	.playlist-panel-leave-to {
+		transform: none;
+	}
+}
+</style>
