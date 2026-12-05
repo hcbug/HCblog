@@ -25,6 +25,162 @@
 
 ---
 
+## 0.5 全新部署速查（从零到上线）
+
+第一次上线按这个顺序做。每步都有详细说明，后面章节可对照。
+
+### 第 1 步：DNS 先指向新服务器（先灰云）
+
+在 Cloudflare DNS 里加/改 `A` 记录：
+
+| 类型 | 名称 | 内容 | 代理状态 |
+| --- | --- | --- | --- |
+| A | `blog` | 服务器公网 IP | **仅 DNS（灰云）** |
+
+先用灰云，Let's Encrypt 才能直接访问源站 80 端口完成验证。等证书签发、站点跑通后再开橙云。
+
+```bash
+dig +short blog.hcbu.cn   # 应返回服务器 IP
+```
+
+### 第 2 步：初始化系统
+
+```bash
+apt update && apt upgrade -y
+apt install -y curl git nginx certbot python3-certbot-nginx ufw
+
+timedatectl set-timezone Asia/Shanghai
+
+# Node 24
+curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+apt install -y nodejs
+
+# pnpm 11
+npm install -g pnpm@11
+
+# 防火墙：只开 22/80/443
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw enable
+
+node -v && pnpm -v
+```
+
+### 第 3 步：拉代码并构建
+
+```bash
+mkdir -p /www/wwwroot
+cd /www/wwwroot
+git clone https://github.com/hcbug/HCblog.git blog-src
+cd blog-src
+
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+构建成功标志：存在 `.output/server/index.mjs`。
+
+> 必须在 **Linux** 上构建。Windows 构建的 `.output` 到 Linux 会报 `invalid ELF header`。
+
+1–2 GB 小内存机器构建前先加 swap：
+
+```bash
+fallocate -l 2G /swapfile && chmod 600 /swapfile
+mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+```
+
+### 第 4 步：systemd 常驻
+
+```bash
+cd /www/wwwroot/blog-src
+mkdir -p .data
+chown -R www-data:www-data .output .data
+
+cp deploy/blog.service /etc/systemd/system/blog.service
+systemctl daemon-reload
+systemctl enable --now blog
+systemctl status blog --no-pager
+curl -s http://127.0.0.1:3000/api/health
+```
+
+看到 `{"status":"ok",...}` 就说明 Node 正常，此时 3000 只监听回环地址。
+
+### 第 5 步：先签证书，再开 HTTPS
+
+全新服务器还没有证书，直接上正式配置会因为证书文件不存在导致 `nginx -t` 失败。先用临时 ACME 配置：
+
+```bash
+mkdir -p /var/www/certbot
+
+cp /www/wwwroot/blog-src/deploy/nginx-acme.conf /etc/nginx/sites-available/blog.hcbu.cn
+ln -sf /etc/nginx/sites-available/blog.hcbu.cn /etc/nginx/sites-enabled/blog.hcbu.cn
+rm -f /etc/nginx/sites-enabled/default
+
+nginx -t && systemctl reload nginx
+
+certbot certonly --webroot -w /var/www/certbot \
+  -d blog.hcbu.cn \
+  --email szwain@126.com \
+  --agree-tos --non-interactive
+```
+
+证书文件应出现在 `/etc/letsencrypt/live/blog.hcbu.cn/`。
+
+### 第 6 步：换成正式 Nginx 配置
+
+```bash
+cp /www/wwwroot/blog-src/deploy/nginx-blog.conf /etc/nginx/sites-available/blog.hcbu.cn
+nginx -t && systemctl reload nginx
+```
+
+确认 Cloudflare 真实 IP 还原模块存在：
+
+```bash
+nginx -V 2>&1 | grep -o with-http_realip_module
+```
+
+没有输出就 `apt install -y nginx-full`。
+
+此时用 `curl -I https://blog.hcbu.cn` 应能拿到 200/301，且证书正常。
+
+### 第 7 步：Cloudflare 开橙云
+
+1. DNS 记录代理状态改为 **已代理（橙云）**
+2. SSL/TLS → 概述 → **Full (Strict)**
+3. SSL/TLS → 边缘证书 → **Always Use HTTPS** 开
+4. 缓存 → Cache Rules：
+   - `/api/*` → **Bypass cache**（访客问候按 IP 生成）
+   - `/_nuxt/*` → Cache Everything，Edge TTL 1 年
+5. 部署后 Purge Everything
+
+> 顺序很重要：先拿到源站证书，再开橙云 + Full (Strict)。否则 Cloudflare 会 526/525。
+
+### 第 8 步：验收
+
+```bash
+curl -s http://127.0.0.1:3000/api/health
+curl -sI https://blog.hcbu.cn/
+curl -s 'https://blog.hcbu.cn/api/visitor?debug=1'
+curl -s 'https://blog.hcbu.cn/api/meting?type=playlist&id=18003789006&limit=3'
+curl -s 'https://blog.hcbu.cn/api/fcircle' | head -c 300
+```
+
+浏览器检查：首页/文章/归档/标签/分类/友链/朋友圈/碎碎念、音乐播放与歌词、公告归属地、最近评论时间。
+
+### 第 9 步：以后更新
+
+```bash
+cd /www/wwwroot/blog-src
+git pull --ff-only
+bash deploy/update-blog.sh
+```
+
+脚本会自动构建、重启、健康检查，失败回滚到上一版 `.output`。详见第 6 节。
+
+---
+
 ## 1. 服务器初始化（只需做一次）
 
 以 root 执行（或全程 `sudo`）：
@@ -169,7 +325,7 @@ rm -f /etc/nginx/sites-enabled/default   # 可选：避免默认站点抢 80
 nginx -t && systemctl reload nginx
 ```
 
-> **全新服务器还没有证书时**：上面的 443 配置引用了尚不存在的证书，`nginx -t` 会失败。先把 443 的 `server { ... }` 整段注释掉，只保留 80 + ACME 验证路径，reload 后执行 4.1 申请证书，成功后再取消注释并 reload。
+> **全新服务器还没有证书时**：不要直接上这份配置，443 引用的证书还不存在，`nginx -t` 会失败。按 0.5 节第 5 步，先用 [deploy/nginx-acme.conf](deploy/nginx-acme.conf) 只开 80 端口签发证书，成功后再换回本配置。
 
 配置里有三个容易出错的点：
 
