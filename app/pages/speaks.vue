@@ -79,7 +79,7 @@ const speaks = computed<SpeakEntry[]>(() => {
 	</p>
 
 	<div v-else class="speaks-masonry">
-		<article v-for="(speak, index) in speaks" :key="index" class="speak-card card upraise">
+		<article v-for="(speak, index) in speaks" :key="index" class="speak-card card">
 			<div class="card-main">
 				<ContentRenderer class="speak-body article" :value="speak.value" />
 			</div>
@@ -96,7 +96,7 @@ const speaks = computed<SpeakEntry[]>(() => {
 
 <style lang="scss" scoped>
 .speaks-page {
-	margin: 1rem;
+	margin: clamp(0.5rem, 1.6vw, 1rem);
 }
 
 .page-head {
@@ -104,8 +104,8 @@ const speaks = computed<SpeakEntry[]>(() => {
 
 	h2 {
 		display: flex;
-		gap: 0.4em;
 		align-items: center;
+		gap: 0.4em;
 		margin-bottom: 0.3em;
 		font-size: 1.5em;
 
@@ -128,8 +128,8 @@ const speaks = computed<SpeakEntry[]>(() => {
 
 .speaks-masonry {
 	column-count: 3;
-	column-gap: 0.8rem;
-	padding: 0.8rem 0;
+	column-gap: 0.9rem;
+	padding: 0.4rem 0 1.5rem;
 
 	@media (max-width: $breakpoint-mobile) {
 		column-count: 2;
@@ -142,30 +142,87 @@ const speaks = computed<SpeakEntry[]>(() => {
 
 .speak-card {
 	display: inline-block;
-	overflow: hidden;
+	position: relative;
 	width: 100%;
-	margin-bottom: 0.8rem;
-	padding: 0.7em 0.9em;
-	border-radius: 0.8rem;
+	margin-bottom: 0.9rem;
+	padding: 0.9em 1em 0.75em;
+	border: 1px solid var(--c-border);
+	border-radius: 0.9rem;
+
+	// 只过渡需要的属性，覆盖全局 .card 的 transition: all
+	transition:
+		transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+		box-shadow 0.34s ease,
+		border-color 0.34s ease;
+	will-change: transform;
 	break-inside: avoid;
 
+	// 悬停时卡片上沿亮起一条渐变光，代替生硬的位移
+	&::before {
+		content: "";
+		position: absolute;
+		opacity: 0;
+		inset: 0 12% auto;
+		height: 1px;
+		border-radius: 1px;
+		background: linear-gradient(90deg, transparent, var(--c-primary), transparent);
+		transition: opacity 0.34s ease;
+		pointer-events: none;
+	}
+
+	@media (hover: hover) {
+		&:hover {
+			border-color: var(--c-primary-soft);
+			box-shadow: var(--box-shadow-1), var(--box-shadow-3);
+			transform: translateY(-4px);
+
+			&::before {
+				opacity: 0.6;
+			}
+		}
+	}
+
 	.card-main {
-		// 卡片内复用文章排版，但去掉 .article 自带的外边距
+		// 卡片内复用文章排版：去掉 .article 自带的外边距与段间距，
+		// 让文字与卡片上下的距离只由 padding 决定
 		:deep(.article) {
 			margin: 0;
-			font-size: 0.92em;
+			font-size: 0.94em;
+			line-height: 1.68;
+
+			> * {
+				margin: 0;
+			}
+
+			> * + * {
+				margin-top: 0.55em;
+			}
+
+			:where(p, ul, ol, blockquote, figure) {
+				margin: 0;
+			}
+
+			:where(ul, ol) {
+				padding-inline-start: 1.3em;
+			}
+
+			img {
+				margin: 0.4em auto;
+			}
 		}
 	}
 
 	.card-foot {
 		display: flex;
 		justify-content: flex-end;
-		margin-top: 0.6em;
+		margin-top: 0.55em;
 		padding-top: 0.5em;
 		border-top: 1px solid var(--c-border);
 
 		.speak-time {
-			font-size: 0.75em;
+			font-size: 0.74em;
+			font-variant-numeric: tabular-nums;
+			letter-spacing: 0.02em;
 			color: var(--c-text-3);
 		}
 	}
