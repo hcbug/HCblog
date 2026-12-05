@@ -1,9 +1,20 @@
+<script setup lang="ts">
+const layoutStore = useLayoutStore()
+const { sidebarCollapsed, collapseReady } = storeToRefs(layoutStore)
+
+// 折叠状态在挂载后才从 localStorage 恢复，避免 SSR 水合时的属性不一致
+onMounted(() => layoutStore.restoreCollapsed())
+</script>
+
 <template>
 <NuxtLoadingIndicator />
 <NuxtRouteAnnouncer :style="{ position: 'absolute' }" />
 <BlogSkipToContent />
 <BlogSidebar />
-<div id="content">
+<div
+	id="content"
+	:class="{ 'sidebar-collapsed': sidebarCollapsed, 'collapse-ready': collapseReady }"
+>
 	<main id="main-content">
 		<NuxtPage />
 		<BlogFooter />
@@ -19,6 +30,10 @@
 
 <!-- eslint-disable-next-line vue/enforce-style-attribute -->
 <style lang="scss">
+$sidebar-width: 280px;
+$collapse-duration: 0.28s;
+$collapse-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
 #blog-root {
 	display: flex;
 	justify-content: center;
@@ -27,7 +42,7 @@
 }
 
 #blog-sidebar, #blog-aside {
-	flex: 0 0 280px; // 防止搜索框 grow
+	flex: 0 0 $sidebar-width; // 防止搜索框 grow
 	position: sticky;
 	top: 0;
 	height: 100vh;
@@ -48,6 +63,24 @@
 	// 此时即使设置 flex-grow，也会影响 #sidebar 无法正确 shrink
 	width: $breakpoint-widescreen;
 	min-width: 0; // 解决父级 flexbox 设置 justify-content: center 时溢出左侧消失的问题
+
+	// 折叠状态恢复完成后再开启过渡，避免首屏播放动画
+	&.collapse-ready {
+		transition: width $collapse-duration $collapse-ease;
+	}
+
+	// 左侧栏收起后，内容区占用释放出的宽度，使主内容随之变宽
+	@media not (max-width: $breakpoint-mobile) {
+		&.sidebar-collapsed {
+			width: $breakpoint-widescreen + $sidebar-width;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		&.collapse-ready {
+			transition: none;
+		}
+	}
 
 	// 此处不建议给内容设置 padding
 	> #main-content {

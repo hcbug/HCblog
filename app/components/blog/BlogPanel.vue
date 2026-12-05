@@ -1,9 +1,31 @@
 <script setup lang="ts">
 const layoutStore = useLayoutStore()
-const { asideWidgets, avoidTargets } = storeToRefs(layoutStore)
+const { asideWidgets, avoidTargets, asideCollapsed } = storeToRefs(layoutStore)
 
 const panelRef = useTemplateRef('blog-panel')
 const { transform } = useAvoidTransform(panelRef, avoidTargets)
+
+// 宽屏（>1080px，同 $breakpoint-widescreen）下 aside 按钮切换折叠，
+// 更窄时保持打开抽屉。挂载后再读取视口，避免 SSR 水合不一致。
+const isStaticAside = useMediaQuery('not (max-width: 1080px)')
+const mounted = ref(false)
+onMounted(() => mounted.value = true)
+
+const asideExpanded = computed(() => layoutStore.state === 'aside'
+	|| (mounted.value && isStaticAside.value && !asideCollapsed.value))
+
+const asideIcon = computed(() => {
+	if (mounted.value && isStaticAside.value)
+		return asideCollapsed.value ? 'tabler:layout-sidebar-right-expand' : 'tabler:layout-sidebar-right-collapse'
+	return 'tabler:align-right'
+})
+
+function toggleAside() {
+	if (isStaticAside.value)
+		layoutStore.toggleAsideCollapsed()
+	else
+		layoutStore.toggle('aside')
+}
 </script>
 
 <template>
@@ -15,12 +37,15 @@ const { transform } = useAvoidTransform(panelRef, avoidTargets)
 >
 	<button
 		v-if="asideWidgets.length"
-		class="toggle-aside widescreen-only"
+		class="toggle-aside"
 		:class="{ active: layoutStore.state === 'aside' }"
-		aria-label="切换侧边栏"
-		@click="layoutStore.toggle('aside')"
+		:aria-expanded="asideExpanded"
+		aria-controls="blog-aside"
+		:aria-label="asideExpanded ? '收起侧边栏' : '展开侧边栏'"
+		:title="asideExpanded ? '收起侧边栏' : '展开侧边栏'"
+		@click="toggleAside"
 	>
-		<Icon class="rtl-flip" name="tabler:align-right" />
+		<Icon class="rtl-flip" :name="asideIcon" />
 	</button>
 
 	<Icon v-show="false" name="tabler:layout-sidebar-filled" />
@@ -65,6 +90,11 @@ button {
 	&:hover {
 		background-color: var(--c-bg-a80);
 		color: var(--c-primary);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--c-primary);
+		outline-offset: -2px;
 	}
 
 	&.active {
