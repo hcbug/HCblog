@@ -8,6 +8,8 @@ image: https://gitee.com/hcbug/picture1/raw/master/20260607223310912.webp
 type: story
 categories: [杂谈]
 tags: [沭中]
+locked: true
+password: 70f3cc327f82f78bea588706a85e0c86ac12280ea267751c02227406d2ce0a6f
 ---
 
 ## 沭阳学霸之死引舆论地震：被强制分班后自杀，同学长文控诉教育体制遭删
