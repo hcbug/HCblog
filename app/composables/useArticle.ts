@@ -26,7 +26,7 @@ export function useArticle(path?: MaybeRefOrGetter<string | undefined>) {
 export function getArticleIndexOptions(path = 'posts/%') {
 	return queryCollection('content')
 		.where('stem', 'LIKE', path)
-		.select('categories', 'date', 'description', 'image', 'path', 'readingTime', 'recommend', 'tags', 'title', 'type', 'updated')
+		.select('categories', 'date', 'description', 'image', 'path', 'readingTime', 'recommend', 'tags', 'title', 'type', 'updated', 'pin', 'locked')
 		.all()
 }
 
@@ -85,11 +85,15 @@ export function useArticleSort(list: MaybeRefOrGetter<ArticleProps[]>, options?:
 		? useRouteQuery(bindDirectionQuery, initialAscend.toString(), { transform: booleanQueryTransformer })
 		: ref<boolean>(initialAscend)
 
-	const listSorted = computed(() => orderBy(
-		toValue(list),
-		[sortOrder.value, 'date'],
-		[isAscending.value ? 'asc' : 'desc'],
-	))
+	const listSorted = computed(() => {
+		const sorted = orderBy(
+			toValue(list),
+			[sortOrder.value, 'date'],
+			[isAscending.value ? 'asc' : 'desc'],
+		)
+		// 置顶文章始终排在列表最前，其余保持原有顺序
+		return [...sorted.filter(item => item.pin), ...sorted.filter(item => !item.pin)]
+	})
 
 	return {
 		sortOrder,

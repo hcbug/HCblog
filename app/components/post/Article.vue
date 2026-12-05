@@ -39,6 +39,15 @@ function onPointerLeave(e: PointerEvent) {
 		</p>
 
 		<div class="article-info">
+			<span v-if="pin" class="article-pin" v-tip="'置顶文章'">
+				<Icon name="tabler:pin-filled" />
+				置顶
+			</span>
+
+			<span v-if="locked" class="article-lock" v-tip="'加密文章'">
+				<Icon name="tabler:lock" />
+			</span>
+
 			<UtilDate
 				v-if="date && (showAllDate || !useUpdated)"
 				:date
@@ -136,6 +145,14 @@ function onPointerLeave(e: PointerEvent) {
 
 	.use-updated {
 		order: -1;
+	}
+
+	.article-pin {
+		color: var(--c-primary);
+	}
+
+	.article-lock {
+		color: var(--c-warning, var(--c-primary));
 	}
 }
 

@@ -21,6 +21,12 @@ export interface ArticleSchema {
 
 	image?: string
 	recommend?: number
+	/** 置顶文章，值为 true 时排在文章列表最前 */
+	pin?: boolean
+	/** 开启文章锁（加密访问） */
+	locked?: boolean
+	/** 访问密码的 SHA-256 十六进制摘要（仅在 locked 时生效） */
+	password?: string
 	references?: { title?: string, link?: string }[]
 	/** TODO */
 	draft?: boolean
@@ -42,6 +48,9 @@ const articleSchema = z.object({
 
 	image: z.string().optional(),
 	recommend: z.number().optional(),
+	pin: z.boolean().default(false),
+	locked: z.boolean().default(false),
+	password: z.string().optional(),
 	references: z.array(z.object({
 		title: z.string().optional(),
 		link: z.string().optional(),
