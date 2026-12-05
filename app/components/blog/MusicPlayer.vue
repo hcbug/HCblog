@@ -32,7 +32,8 @@ const STORAGE_VOLUME = 'music-player.volume'
 const STORAGE_PROGRESS = 'music-player.progress'
 const STORAGE_LYRIC = 'music-player.lyrics'
 const PLAYLIST_CACHE = `music-player.playlist-${music.playlistId}`
-const CACHE_TTL = 30 * 60 * 1000
+// 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效
+const CACHE_TTL = 5 * 60 * 1000
 // 移动端封面环形进度周长（r=18）
 const RING_CIRCUMFERENCE = 2 * Math.PI * 18
 

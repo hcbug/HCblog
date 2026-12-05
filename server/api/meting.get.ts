@@ -1,13 +1,14 @@
 /**
  * Meting API 代理：浏览器直连受 CORS 限制且不支持 JSONP，由服务端转发。
  * - type: playlist | url | lrc
- * - 内存缓存 30 分钟；主实例失败时自动切换备用实例
+ * - 内存缓存 5 分钟；主实例失败时自动切换备用实例
+ * - ?refresh=1 跳过缓存并返回 no-store，改完歌单可立即生效
  * - type=url 返回带签名的临时地址，必须 no-store，不能进缓存
  */
 import blogConfig from '~~/blog.config'
 import { createTtlCache } from '../utils/ttl-cache'
 
-const CACHE_TTL = 30 * 60 * 1000
+const CACHE_TTL = 5 * 60 * 1000
 const CACHE_MAX = 100
 /** 单次歌单最多取 1000 首，防止构造超大 limit 拖垮上游 */
 const MAX_LIMIT = 1000
@@ -24,14 +25,17 @@ const INSTANCES = [...new Set([
 	'https://api.qijieya.cn/meting/',
 ].map(normalizeBase))]
 
-function cacheHeader(type: string) {
-	return type === 'url' ? 'no-store' : 'public, max-age=1800'
+function cacheHeader(type: string, refresh = false) {
+	if (refresh || type === 'url')
+		return 'no-store'
+	return `public, max-age=${CACHE_TTL / 1000}`
 }
 
 export default defineEventHandler(async (event) => {
 	const query = getQuery(event)
 	const type = String(query.type ?? '')
 	const id = String(query.id ?? '')
+	const refresh = String(query.refresh ?? '') === '1' || String(query.refresh ?? '') === 'true'
 	if (!['playlist', 'url', 'lrc'].includes(type) || !/^\d{1,12}$/.test(id))
 		throw createError({ statusCode: 400, statusMessage: '非法参数' })
 
@@ -39,10 +43,12 @@ export default defineEventHandler(async (event) => {
 	// 歌单结果与 limit 相关，缓存 key 必须带上，否则先请求 100 首会污染 300 首的结果
 	const key = type === 'playlist' ? `${type}:${id}:${limit}` : `${type}:${id}`
 
-	const hit = cache.get(key)
-	if (hit !== undefined) {
-		setHeader(event, 'Cache-Control', cacheHeader(type))
-		return hit
+	if (!refresh) {
+		const hit = cache.get(key)
+		if (hit !== undefined) {
+			setHeader(event, 'Cache-Control', cacheHeader(type, refresh))
+			return hit
+		}
 	}
 
 	for (const base of INSTANCES) {
@@ -86,7 +92,7 @@ export default defineEventHandler(async (event) => {
 					continue
 				const payload = { lyric: text }
 				cache.set(key, payload)
-				setHeader(event, 'Cache-Control', cacheHeader(type))
+				setHeader(event, 'Cache-Control', cacheHeader(type, refresh))
 				return payload
 			}
 
@@ -94,7 +100,7 @@ export default defineEventHandler(async (event) => {
 			if (type === 'playlist' && !Array.isArray(data))
 				continue
 			cache.set(key, data)
-			setHeader(event, 'Cache-Control', cacheHeader(type))
+			setHeader(event, 'Cache-Control', cacheHeader(type, refresh))
 			return data
 		}
 		catch (e) {

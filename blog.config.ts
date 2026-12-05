@@ -73,8 +73,8 @@ const blogConfig = {
 
 	/** 音乐播放器（全局悬浮胶囊） */
 	music: {
-		/** Meting API 基础地址，歌单/歌词均通过 JSONP 获取，不受 CORS 限制 */
-		apiBase: 'https://api.injahow.cn/meting/',
+		/** Meting API 基础地址（自建，替代公共实例 api.injahow.cn，避免其 24h 歌单缓存） */
+		apiBase: 'https://api.hcbu.cn/',
 		/** 网易云歌单 ID，换成自己的歌单只需改这里 */
 		playlistId: '18003789006',
 		/** 歌单最大加载曲目数（歌单过大时防止请求超时，取歌单前 N 首） */

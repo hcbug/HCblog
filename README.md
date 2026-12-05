@@ -586,13 +586,13 @@ systemctl restart blog
 
 ### 音乐/歌词 502
 
-`/api/meting` 会依次尝试 `api.injahow.cn` 和 `api.qijieya.cn`。都失败时查服务器出网：
+`/api/meting` 优先走自建 `api.hcbu.cn`，失败时回退 `api.qijieya.cn`。都失败时查服务器出网：
 
 ```bash
-curl -I 'https://api.injahow.cn/meting/?server=netease&type=playlist&id=18003789006'
+curl -I 'https://api.hcbu.cn/?server=netease&type=playlist&id=18003789006'
 ```
 
-国内机器访问网易云可能被限流，属正常波动；接口有 30 分钟缓存，恢复后会自动好转。
+国内机器访问网易云可能被限流，属正常波动；接口有 5 分钟缓存，恢复后会自动好转。
 
 ### 朋友圈一直“抓取中”
 

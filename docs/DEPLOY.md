@@ -662,3 +662,42 @@ certbot certificates
 ss -lntp | grep -E '3000|443|80'
 curl -sI https://blog.hcbu.cn/
 ```
+
+---
+
+## 13. 自建 Meting API（音乐歌单）
+
+公共实例 `api.injahow.cn` 开着 `CACHE_TIME=86400` 的文件缓存，改完歌单要等一天才更新。解决办法是自建 `injahow/meting-api`（PHP，与公共实例同一套代码、同一响应格式），挂在 `api.hcbu.cn`，保持 `CACHE=false` 实时抓取。
+
+### 部署
+
+```bash
+# 1. Cloudflare DNS 加 A 记录：api → 服务器公网 IP（先灰云）
+# 2. 执行安装脚本
+cd /www/wwwroot/HCblog
+bash deploy/setup-meting-api.sh
+```
+
+脚本会安装 php-fpm + 扩展、克隆 [injahow/meting-api](https://github.com/injahow/meting-api)、写入 `deploy/meting-api.conf`、签发证书。nginx 配置里的 PHP socket 由脚本自动探测并替换。
+
+自测：
+
+```bash
+curl -s 'https://api.hcbu.cn/?server=netease&type=playlist&id=18003789006&limit=5' | head -c 300
+```
+
+### 切回博客侧
+
+`blog.config.ts` 的 `music.apiBase` 已指向 `https://api.hcbu.cn/`；`server/api/meting.get.ts` 内存缓存降到 5 分钟，并支持 `?refresh=1` 立即刷新。前端 sessionStorage 缓存同步降到 5 分钟。
+
+```bash
+cd /www/wwwroot/HCblog
+git pull --ff-only && bash deploy/update-blog.sh
+```
+
+改完歌单后立即生效（可先 `curl 'https://blog.hcbu.cn/api/meting?type=playlist&id=18003789006&limit=100&refresh=1'` 手动刷新服务端缓存）。
+
+### 注意
+
+- 备用实例仍是 `api.qijieya.cn`（24h 缓存）。若自建实例故障会回退到它、短暂出现旧歌单；想“永不出旧数据”就把 `server/api/meting.get.ts` 里 `INSTANCES` 的 qijieya 那行删掉。
+- 代码是 2019 年的 PHP，运行在 Debian 13 的 PHP 8.4 上会有 deprecation 告警（进日志不影响输出），可运行但网易云接口未来可能变化，届时需升级 `src/Meting.php`。
