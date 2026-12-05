@@ -72,8 +72,8 @@ node -v && pnpm -v
 ```bash
 mkdir -p /www/wwwroot
 cd /www/wwwroot
-git clone https://github.com/hcbug/HCblog.git blog-src
-cd blog-src
+git clone https://github.com/hcbug/HCblog.git HCblog
+cd HCblog
 
 pnpm install --frozen-lockfile
 pnpm build
@@ -94,7 +94,7 @@ echo '/swapfile none swap sw 0 0' >> /etc/fstab
 ### 第 4 步：systemd 常驻
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 mkdir -p .data
 chown -R www-data:www-data .output .data
 
@@ -114,7 +114,7 @@ curl -s http://127.0.0.1:3000/api/health
 ```bash
 mkdir -p /var/www/certbot
 
-cp /www/wwwroot/blog-src/deploy/nginx-acme.conf /etc/nginx/sites-available/blog.hcbu.cn
+cp /www/wwwroot/HCblog/deploy/nginx-acme.conf /etc/nginx/sites-available/blog.hcbu.cn
 ln -sf /etc/nginx/sites-available/blog.hcbu.cn /etc/nginx/sites-enabled/blog.hcbu.cn
 rm -f /etc/nginx/sites-enabled/default
 
@@ -131,7 +131,7 @@ certbot certonly --webroot -w /var/www/certbot \
 ### 第 6 步：换成正式 Nginx 配置
 
 ```bash
-cp /www/wwwroot/blog-src/deploy/nginx-blog.conf /etc/nginx/sites-available/blog.hcbu.cn
+cp /www/wwwroot/HCblog/deploy/nginx-blog.conf /etc/nginx/sites-available/blog.hcbu.cn
 nginx -t && systemctl reload nginx
 ```
 
@@ -172,7 +172,7 @@ curl -s 'https://blog.hcbu.cn/api/fcircle' | head -c 300
 ### 第 9 步：以后更新
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 git pull --ff-only
 bash deploy/update-blog.sh
 ```
@@ -233,7 +233,7 @@ ufw enable
 
 ## 2. 部署代码并首次构建
 
-目录约定：`/www/wwwroot/blog-src`（与现网一致）。
+目录约定：`/www/wwwroot/HCblog`（与现网一致）。
 
 ### 2.1 获取代码
 
@@ -242,19 +242,19 @@ mkdir -p /www/wwwroot
 cd /www/wwwroot
 
 # 首次：从 GitHub 拉取
-git clone https://github.com/hcbug/HCblog.git blog-src
+git clone https://github.com/hcbug/HCblog.git HCblog
 
 # 或者从本机上传（在 Windows / Git Bash 中执行）：
 # rsync -avz --delete \
 #   --exclude node_modules --exclude .output --exclude .nuxt \
 #   --exclude .data --exclude .git \
-#   /d/Item/Blog/HCblog/ root@101.42.29.2:/www/wwwroot/blog-src/
+#   /d/Item/Blog/HCblog/ root@101.42.29.2:/www/wwwroot/HCblog/
 ```
 
 ### 2.2 安装依赖 + 构建
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 pnpm install --frozen-lockfile
 pnpm build
 ```
@@ -277,8 +277,8 @@ echo '/swapfile none swap sw 0 0' >> /etc/fstab
 服务以 `www-data` 运行，需要能读产物、写 `.data`：
 
 ```bash
-mkdir -p /www/wwwroot/blog-src/.data
-chown -R www-data:www-data /www/wwwroot/blog-src/.output /www/wwwroot/blog-src/.data
+mkdir -p /www/wwwroot/HCblog/.data
+chown -R www-data:www-data /www/wwwroot/HCblog/.output /www/wwwroot/HCblog/.data
 ```
 
 ---
@@ -288,7 +288,7 @@ chown -R www-data:www-data /www/wwwroot/blog-src/.output /www/wwwroot/blog-src/.
 仓库自带服务文件：`deploy/blog.service`。
 
 ```bash
-cp /www/wwwroot/blog-src/deploy/blog.service /etc/systemd/system/blog.service
+cp /www/wwwroot/HCblog/deploy/blog.service /etc/systemd/system/blog.service
 systemctl daemon-reload
 systemctl enable --now blog
 systemctl status blog --no-pager
@@ -318,7 +318,7 @@ curl -s http://127.0.0.1:3000/api/health   # 健康检查
 仓库自带配置：`deploy/nginx-blog.conf`。
 
 ```bash
-cp /www/wwwroot/blog-src/deploy/nginx-blog.conf /etc/nginx/sites-available/blog.hcbu.cn
+cp /www/wwwroot/HCblog/deploy/nginx-blog.conf /etc/nginx/sites-available/blog.hcbu.cn
 ln -sf /etc/nginx/sites-available/blog.hcbu.cn /etc/nginx/sites-enabled/blog.hcbu.cn
 rm -f /etc/nginx/sites-enabled/default   # 可选：避免默认站点抢 80
 
@@ -407,7 +407,7 @@ git push
 ### 6.2 服务器拉取并部署
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 git pull --ff-only
 bash deploy/update-blog.sh
 ```
@@ -438,7 +438,7 @@ bash deploy/update-blog.sh
 rsync -avz --delete \
   --exclude node_modules --exclude .output --exclude .nuxt \
   --exclude .data --exclude .git --exclude .tools --exclude .pnpm-store \
-  /d/Item/Blog/HCblog/ root@101.42.29.2:/www/wwwroot/blog-src/
+  /d/Item/Blog/HCblog/ root@101.42.29.2:/www/wwwroot/HCblog/
 ```
 
 然后服务器执行 `bash deploy/update-blog.sh`。
@@ -446,7 +446,7 @@ rsync -avz --delete \
 ### 6.4 最短的手动流程
 
 ```bash
-cd /www/wwwroot/blog-src && pnpm build && systemctl restart blog && curl -s 127.0.0.1:3000/api/health
+cd /www/wwwroot/HCblog && pnpm build && systemctl restart blog && curl -s 127.0.0.1:3000/api/health
 ```
 
 ---
@@ -454,7 +454,7 @@ cd /www/wwwroot/blog-src && pnpm build && systemctl restart blog && curl -s 127.
 ## 7. 回滚
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 
 # 回到上一个提交
 git log --oneline -5
@@ -479,7 +479,7 @@ Windows 上改坏了？服务器上的 `git checkout -- .` 即可丢弃未提交
 想彻底省内存（比如 1 核 1G 机器）：
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 pnpm generate
 # 产物在 .output/public
 ```
@@ -491,7 +491,7 @@ server {
     listen 443 ssl;
     http2 on;
     server_name blog.hcbu.cn;
-    root /www/wwwroot/blog-src/.output/public;
+    root /www/wwwroot/HCblog/.output/public;
     index index.html;
 
     location / {
@@ -578,7 +578,7 @@ Cloudflare 返回 418 通常是源站拒绝了 CF 的请求（防火墙/WAF）�
 `@nuxt/image` 默认走 ipx，需要 sharp。重新安装依赖：
 
 ```bash
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 pnpm install --frozen-lockfile
 ls node_modules/sharp
 systemctl restart blog
@@ -644,7 +644,7 @@ journalctl -u blog -f
 curl -s 127.0.0.1:3000/api/health
 
 # 构建
-cd /www/wwwroot/blog-src
+cd /www/wwwroot/HCblog
 pnpm install --frozen-lockfile
 pnpm build
 bash deploy/update-blog.sh

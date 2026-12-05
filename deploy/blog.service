@@ -9,7 +9,7 @@ Type=simple
 # 与 Nginx 使用同一个系统用户，避免静态文件/缓存权限问题
 User=www-data
 Group=www-data
-WorkingDirectory=/www/wwwroot/blog-src
+WorkingDirectory=/www/wwwroot/HCblog
 
 Environment=NODE_ENV=production
 # 只监听回环地址，公网流量统一由 Nginx 转发
@@ -38,7 +38,7 @@ PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
 # Nuxt Content 的 SQLite / Nitro 存储需要可写
-ReadWritePaths=/www/wwwroot/blog-src/.output /www/wwwroot/blog-src/.data
+ReadWritePaths=/www/wwwroot/HCblog/.output /www/wwwroot/HCblog/.data
 
 [Install]
 WantedBy=multi-user.target

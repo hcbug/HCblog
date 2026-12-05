@@ -6,7 +6,7 @@
 #   SKIP_INSTALL=1 bash deploy/update-blog.sh   # package.json 未变时跳过 pnpm install
 #
 # 约定：
-#   - 代码目录：/www/wwwroot/blog-src（可用 APP_DIR 覆盖）
+#   - 代码目录：/www/wwwroot/HCblog（可用 APP_DIR 覆盖）
 #   - systemd 服务名：blog
 #   - Node 24 + pnpm 11 已安装
 #
