@@ -14,27 +14,32 @@ const { data: speakDoc } = await useAsyncData(
 	() => queryCollection('content').path('/speaks').first(),
 )
 
+/** MiniMark 节点：`[tag, props, ...children]`，文本节点为字符串 */
+type MinimarkNode = string | [string, Record<string, unknown>, ...unknown[]]
+
 interface SpeakEntry {
 	date: string
-	value: { body: { type: 'root', children: unknown[], props: Record<string, unknown> } }
+	value: { body: { type: 'minimark', value: MinimarkNode[] } }
 }
 
 /** 提取节点内的纯文本 */
-function nodeText(node: any): string {
-	if (node?.type === 'text')
-		return node.value ?? ''
-	if (Array.isArray(node?.children))
-		return node.children.map(nodeText).join('')
+function nodeText(node: unknown): string {
+	if (typeof node === 'string')
+		return node
+	if (Array.isArray(node))
+		return node.slice(2).map(nodeText).join('')
 	return ''
 }
 
 const speaks = computed<SpeakEntry[]>(() => {
-	const children = (speakDoc.value?.body?.children ?? []) as any[]
-	const list: { date: string, children: unknown[] }[] = []
-	let current: { date: string, children: unknown[] } | null = null
+	const body = speakDoc.value?.body as { type?: string, value?: MinimarkNode[] } | undefined
+	const nodes = body?.type === 'minimark' && Array.isArray(body.value) ? body.value : []
+	const list: { date: string, children: MinimarkNode[] }[] = []
+	let current: { date: string, children: MinimarkNode[] } | null = null
 
-	for (const node of children) {
-		if (node?.type === 'element' && node?.tag === 'h2') {
+	for (const node of nodes) {
+		// 以「## 日期」二级标题作为每一条碎碎念的分隔
+		if (Array.isArray(node) && node[0] === 'h2') {
 			current = { date: nodeText(node).trim(), children: [] }
 			list.push(current)
 		}
@@ -48,7 +53,7 @@ const speaks = computed<SpeakEntry[]>(() => {
 		.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
 		.map(entry => ({
 			date: entry.date,
-			value: { body: { type: 'root', children: entry.children, props: {} } },
+			value: { body: { type: 'minimark' as const, value: entry.children } },
 		}))
 })
 </script>

@@ -614,6 +614,20 @@ NODE_OPTIONS=--max-old-space-size=1536 pnpm build
 
 原生模块平台不匹配。删掉本机 `.output`，在服务器上重新 `pnpm build`。
 
+### 页面 500：`Cannot find module .../.output/server/chunks/build/xxx.mjs`
+
+构建产物不完整（构建被中断、OOM 或磁盘写满都会导致 `server.mjs` 引用了没生成出来的 chunk）。`update-blog.sh` 现在会在重启前用 `deploy/verify-output.mjs` 校验产物，缺失 chunk 自动回滚。手动修复：
+
+```bash
+cd /www/wwwroot/HCblog
+rm -rf .output .nuxt .data node_modules/.cache
+pnpm build
+node deploy/verify-output.mjs .output/server
+systemctl restart blog
+```
+
+构建建议放在 `tmux`/`screen` 里跑，避免 SSH 断开导致构建被打断、产物只写了一半。
+
 ---
 
 ## 11. 安全与性能建议
