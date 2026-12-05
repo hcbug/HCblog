@@ -2,7 +2,7 @@
 const { timeEstablished } = useAppConfig()
 
 const blogLog = [
-	{ label: '2026-11-29', value: '域名由 Cloudflare 迁移至腾讯云' },
+	{ label: '2026-12-05', value: '域名由 Cloudflare 迁移至腾讯云' },
 	{ label: '2026-11-29', value: '由 Vercel 迁移至服务器' },
 	{ label: '2026-07-29', value: '公安备案成功' },
 	{ label: '2026-07-27', value: 'ICP 备案成功' },
