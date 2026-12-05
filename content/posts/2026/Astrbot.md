@@ -6,6 +6,7 @@ updated: 2026-10-02 15:55:00
 image: https://gitee.com/hcbug/picture1/raw/master/20261002111331017.webp
 categories: [技术]
 tags: [AI, 教程]
+pin: true
 ---
 
 ## 前提
