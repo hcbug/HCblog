@@ -10,6 +10,9 @@ export function useToc(toc: MaybeRefOrGetter<Toc | undefined>, scrollableEl?: Ma
 	const { height: bodyHeight } = useElementSize(document?.body)
 
 	function flattenToc(tocTree: TocLink[], tocList: TocList[] = []) {
+		// SSR 阶段没有 DOM，无法测量标题位置，返回空列表
+		if (!document)
+			return tocList
 		tocTree.forEach((item) => {
 			const headingEl = document.getElementById(item.id)
 			if (headingEl)
@@ -28,6 +31,8 @@ export function useToc(toc: MaybeRefOrGetter<Toc | undefined>, scrollableEl?: Ma
 	const { y: windowScrollY } = useWindowScroll()
 
 	function getActiveHeading() {
+		if (!document)
+			return
 		const scrollMargin = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('scroll-margin-top'))
 		const scrollPosition = windowScrollY.value + (scrollMargin || 64)
 		// 为兼容性不使用 findLast，而是使用倒序的 tocOffsets
