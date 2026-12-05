@@ -1,0 +1,713 @@
+/**
+ * 全局音乐播放器状态（Pinia）。
+ *
+ * 设计要点：
+ * - 音频元素、歌单、歌词、播放状态只此一份，悬浮胶囊与 /music 沉浸式页面共用，
+ *   避免两个 audio 同时出声、进度互相打架；
+ * - 高频更新的内容（歌词行/字索引）走 requestAnimationFrame，只在变化时写响应式；
+ *   进度条按 timeupdate（约 4Hz）更新，由 CSS 过渡抹平粒度；
+ * - 歌词逐字高亮交给 CSS 动画（按当前字的时值播放 clip-path），不逐帧改 DOM；
+ * - 分享链接 /music?id=&start= 需要的歌曲元信息通过 /api/meting?type=song 补全。
+ */
+
+import type { LrcLine } from '../utils/lyric'
+import type { LyricEffect } from '../utils/lyric-effects'
+import { parseLrcWithWords, parseYrc } from '../utils/lyric'
+import { analyzeLyricEffects, DEFAULT_EFFECT } from '../utils/lyric-effects'
+
+export interface Song {
+	id: string
+	name: string
+	artist: string
+	pic?: string
+}
+
+export type PlayMode = 'list' | 'single' | 'random'
+export type PlayerStatus = 'idle' | 'loading' | 'ready' | 'error'
+export type LyricStatus = 'idle' | 'loading' | 'ready' | 'empty'
+
+export interface MusicSettings {
+	hdr: boolean
+	effects: boolean
+	translate: boolean
+}
+
+const STORAGE_MODE = 'music-player.mode'
+const STORAGE_VOLUME = 'music-player.volume'
+const STORAGE_PROGRESS = 'music-player.progress'
+const STORAGE_SETTINGS = 'music-player.settings'
+/** 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效 */
+const CACHE_TTL = 5 * 60 * 1000
+const DEFAULT_SETTINGS: MusicSettings = { hdr: true, effects: true, translate: true }
+
+export function formatMusicTime(sec: number): string {
+	if (!Number.isFinite(sec) || sec < 0)
+		return '0:00'
+	const m = Math.floor(sec / 60)
+	const s = Math.floor(sec % 60)
+	return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function readJson<T>(storage: Storage, key: string): T | null {
+	try {
+		const raw = storage.getItem(key)
+		if (!raw)
+			return null
+		const parsed = JSON.parse(raw) as { value?: T, at?: number }
+		if (Date.now() - (parsed.at ?? 0) > CACHE_TTL)
+			return null
+		return (parsed.value ?? null) as T | null
+	}
+	catch {
+		return null
+	}
+}
+
+function writeJson(storage: Storage, key: string, value: unknown) {
+	try {
+		storage.setItem(key, JSON.stringify({ value, at: Date.now() }))
+	}
+	catch {}
+}
+
+export const useMusicStore = defineStore('music', () => {
+	const appConfig = useAppConfig()
+	const config = appConfig.music
+
+	const status = ref<PlayerStatus>('idle')
+	const songs = ref<Song[]>([])
+	const currentIdx = ref(-1)
+	const playing = ref(false)
+	const mode = ref<PlayMode>('list')
+	const volume = ref(config.defaultVolume ?? 0.6)
+	const muted = ref(false)
+
+	const duration = ref(0)
+	const currentSec = ref(0)
+	const progress = ref(0)
+
+	const lrcLines = ref<LrcLine[]>([])
+	const lrcIndex = ref(-1)
+	const wordIndex = ref(-1)
+	const lyricStatus = ref<LyricStatus>('idle')
+	const effects = ref<LyricEffect[]>([])
+
+	const settings = ref<MusicSettings>({ ...DEFAULT_SETTINGS })
+
+	let audio: HTMLAudioElement | null = null
+	let initialized = false
+	let fetchingPlaylist: Promise<void> | null = null
+	let frame = 0
+	let keepPlaying = false
+	let pendingSeek = 0
+	let lrcFetchSeq = 0
+	const lyricCache = new Map<string, { lines: LrcLine[], effects: LyricEffect[] }>()
+
+	const currentSong = computed(() => songs.value[currentIdx.value])
+	const currentLine = computed(() => lrcLines.value[lrcIndex.value])
+	const currentEffect = computed(() => effects.value[lrcIndex.value] ?? DEFAULT_EFFECT)
+	const hasSong = computed(() => !!currentSong.value)
+	const playlistLabel = computed(() => songs.value.length ? `${songs.value.length} 首歌曲` : 'Meting · 网易云')
+	const durationLabel = computed(() => formatMusicTime(duration.value))
+	const progressLabel = computed(() => formatMusicTime(currentSec.value))
+	const playlistCacheKey = computed(() => `music-player.playlist-${config.playlistId}`)
+
+	function audioUrl(song: Song): string {
+		return `${config.apiBase.replace(/\?.*$/, '').replace(/\/+$/, '')}/?server=netease&type=url&id=${song.id}`
+	}
+
+	// ---------- 音频元素 ----------
+
+	function ensureAudio(): HTMLAudioElement {
+		if (audio)
+			return audio
+		const el = new Audio()
+		el.preload = 'none'
+		el.volume = volume.value
+		el.addEventListener('timeupdate', handleTimeUpdate)
+		el.addEventListener('loadedmetadata', handleLoadedMetadata)
+		el.addEventListener('ended', handleEnded)
+		el.addEventListener('error', handleAudioError)
+		el.addEventListener('play', () => {
+			playing.value = true
+			startFrame()
+		})
+		el.addEventListener('pause', () => {
+			playing.value = false
+			stopFrame()
+		})
+		audio = el
+		return el
+	}
+
+	function handleTimeUpdate() {
+		const el = audio
+		if (!el)
+			return
+		currentSec.value = el.currentTime
+		if (Number.isFinite(el.duration)) {
+			duration.value = el.duration
+			progress.value = el.duration > 0 ? Math.min(1, el.currentTime / el.duration) : 0
+		}
+		syncLyric(el.currentTime)
+	}
+
+	function handleLoadedMetadata() {
+		const el = audio
+		if (!el)
+			return
+		duration.value = el.duration || 0
+		if (pendingSeek > 0 && Number.isFinite(el.duration) && el.duration > 0) {
+			el.currentTime = Math.min(pendingSeek, Math.max(0, el.duration - 1))
+			currentSec.value = el.currentTime
+			pendingSeek = 0
+		}
+		updateMediaSession()
+	}
+
+	function handleEnded() {
+		if (mode.value === 'single') {
+			const el = audio
+			if (el) {
+				el.currentTime = 0
+				el.play().catch(() => {})
+			}
+			return
+		}
+		stepNext()
+	}
+
+	/** 音频直链失效时用网易云官方外链兜底一次 */
+	function handleAudioError() {
+		const el = audio
+		const song = currentSong.value
+		if (!el || !song || el.src.includes('music.163.com/song/media/outer'))
+			return
+		el.src = `https://music.163.com/song/media/outer/url?id=${song.id}.mp3`
+		el.load()
+		if (keepPlaying || playing.value)
+			el.play().catch(() => {})
+	}
+
+	// ---------- 歌词索引同步 ----------
+
+	function syncLyric(time: number) {
+		const lines = lrcLines.value
+		if (!lines.length)
+			return
+
+		let index = lrcIndex.value
+		if (index < 0 || index >= lines.length || (lines[index]?.time ?? Number.POSITIVE_INFINITY) > time) {
+			index = -1
+			let low = 0
+			let high = lines.length - 1
+			while (low <= high) {
+				const mid = (low + high) >> 1
+				if ((lines[mid]?.time ?? 0) <= time) {
+					index = mid
+					low = mid + 1
+				}
+				else {
+					high = mid - 1
+				}
+			}
+		}
+		else {
+			while (index + 1 < lines.length && (lines[index + 1]?.time ?? Number.POSITIVE_INFINITY) <= time)
+				index++
+		}
+
+		if (index !== lrcIndex.value) {
+			lrcIndex.value = index
+			wordIndex.value = -1
+		}
+
+		const words = index >= 0 ? lines[index]?.words ?? [] : []
+		let word = -1
+		for (let i = words.length - 1; i >= 0; i--) {
+			if ((words[i]?.start ?? Number.POSITIVE_INFINITY) <= time) {
+				word = i
+				break
+			}
+		}
+		if (word !== wordIndex.value)
+			wordIndex.value = word
+	}
+
+	function startFrame() {
+		if (frame || typeof window === 'undefined')
+			return
+		const tick = () => {
+			frame = requestAnimationFrame(tick)
+			if (audio)
+				syncLyric(audio.currentTime)
+		}
+		frame = requestAnimationFrame(tick)
+	}
+
+	function stopFrame() {
+		if (!frame)
+			return
+		cancelAnimationFrame(frame)
+		frame = 0
+	}
+
+	// ---------- 数据加载 ----------
+
+	function extractId(item: Record<string, unknown>): string {
+		if (item.id)
+			return String(item.id)
+		const match = String(item.url ?? '').match(/id=(\d+)/)
+		return match?.[1] ?? ''
+	}
+
+	function normalizeSong(input: unknown): Song | null {
+		if (!input || typeof input !== 'object')
+			return null
+		const item = input as Record<string, unknown>
+		const id = extractId(item)
+		const name = String(item.name ?? '').trim()
+		if (!id || !name)
+			return null
+		return {
+			id,
+			name,
+			artist: String(item.artist ?? '').trim() || '未知歌手',
+			pic: typeof item.pic === 'string' && item.pic ? item.pic : undefined,
+		}
+	}
+
+	async function loadPlaylist(force = false) {
+		if (fetchingPlaylist)
+			return fetchingPlaylist
+		status.value = 'loading'
+		fetchingPlaylist = (async () => {
+			try {
+				if (!force) {
+					const cached = readJson<Song[]>(sessionStorage, playlistCacheKey.value)
+					if (cached?.length) {
+						songs.value = cached
+						status.value = 'ready'
+						return
+					}
+				}
+				const raw: unknown = await $fetch('/api/meting', {
+					params: { type: 'playlist', id: config.playlistId, limit: config.playlistLimit ?? 300 },
+					timeout: 20_000,
+				})
+				const list = (Array.isArray(raw) ? raw : [])
+					.map(normalizeSong)
+					.filter((song): song is Song => !!song)
+				if (!list.length)
+					throw new Error('歌单为空')
+				songs.value = list
+				writeJson(sessionStorage, playlistCacheKey.value, list)
+				status.value = 'ready'
+			}
+			catch (e) {
+				console.warn('歌单加载失败', e)
+				status.value = 'error'
+			}
+			finally {
+				fetchingPlaylist = null
+			}
+		})()
+		return fetchingPlaylist
+	}
+
+	async function fetchSongMeta(id: string): Promise<Song | null> {
+		try {
+			const raw: unknown = await $fetch('/api/meting', {
+				params: { type: 'song', id },
+				timeout: 15_000,
+			})
+			const first = Array.isArray(raw) ? raw[0] : raw
+			return normalizeSong({ id, ...(first as object) })
+		}
+		catch {
+			return normalizeSong({ id, name: `网易云歌曲 ${id}`, artist: '未知歌手' })
+		}
+	}
+
+	// ---------- 歌词 ----------
+
+	async function fetchLyricPayload(id: string): Promise<{ lyric?: string, tlyric?: string, yrc?: string } | null> {
+		try {
+			const res = await $fetch<{ lyric?: string, tlyric?: string, yrc?: string }>(`/api/lyric?id=${id}`, { timeout: 8000 })
+			if (res?.lyric || res?.yrc)
+				return res
+		}
+		catch {}
+		try {
+			return await $fetch('/api/meting', { params: { type: 'lrc', id }, timeout: 8000 })
+		}
+		catch {
+			return null
+		}
+	}
+
+	async function loadLyrics(song: Song) {
+		const cached = lyricCache.get(song.id)
+		if (cached) {
+			applyLyrics(cached.lines)
+			lyricStatus.value = cached.lines.length ? 'ready' : 'empty'
+			return
+		}
+
+		const seq = ++lrcFetchSeq
+		lrcIndex.value = -1
+		wordIndex.value = -1
+		lyricStatus.value = 'loading'
+		lrcLines.value = []
+		effects.value = []
+		try {
+			const payload = await fetchLyricPayload(song.id)
+			if (seq !== lrcFetchSeq)
+				return
+			if (!payload) {
+				lyricStatus.value = 'empty'
+				return
+			}
+			const lines = payload.yrc?.trim()
+				? parseYrc(payload.yrc)
+				: parseLrcWithWords(payload.lyric ?? '', payload.tlyric)
+			if (seq !== lrcFetchSeq)
+				return
+			lyricCache.set(song.id, { lines, effects: analyzeLyricEffects(lines) })
+			applyLyrics(lines)
+			lyricStatus.value = lines.length ? 'ready' : 'empty'
+		}
+		catch {
+			if (seq === lrcFetchSeq)
+				lyricStatus.value = 'empty'
+		}
+	}
+
+	function applyLyrics(lines: LrcLine[]) {
+		lrcLines.value = lines
+		effects.value = analyzeLyricEffects(lines)
+		lrcIndex.value = -1
+		wordIndex.value = -1
+		const el = audio
+		if (el)
+			syncLyric(el.currentTime)
+	}
+
+	// ---------- 播放控制 ----------
+
+	function selectSong(song: Song, autoplay = true, startAt = 0) {
+		const el = ensureAudio()
+		keepPlaying = autoplay
+		playing.value = false
+		pendingSeek = startAt
+		loadLyrics(song)
+		el.src = audioUrl(song)
+		el.load()
+		updateMediaSession()
+		if (autoplay) {
+			el.volume = volume.value
+			el.play().catch(() => {})
+		}
+	}
+
+	function playAt(index: number, autoplay = true) {
+		if (index < 0 || index >= songs.value.length)
+			return
+		const song = songs.value[index]
+		if (!song)
+			return
+		currentIdx.value = index
+		pendingSeek = 0
+		selectSong(song, autoplay)
+	}
+
+	/** 直接播放指定 id（分享链接 / 外部调用）；不在歌单里时补全元信息后插到最前 */
+	async function playSongById(id: string, startAt = 0): Promise<boolean> {
+		await init()
+		const index = songs.value.findIndex(song => song.id === id)
+		if (index >= 0) {
+			currentIdx.value = index
+			selectSong(songs.value[index]!, true, startAt)
+			return true
+		}
+		const meta = await fetchSongMeta(id)
+		if (!meta)
+			return false
+		songs.value = [meta, ...songs.value.filter(song => song.id !== id)]
+		currentIdx.value = 0
+		selectSong(meta, true, startAt)
+		return true
+	}
+
+	/** 只准备歌曲但不自动播（浏览器拦截自动播放时由用户点一下） */
+	async function prepareSongById(id: string, startAt = 0): Promise<boolean> {
+		await init()
+		const index = songs.value.findIndex(song => song.id === id)
+		if (index >= 0) {
+			currentIdx.value = index
+			selectSong(songs.value[index]!, false, startAt)
+			return true
+		}
+		const meta = await fetchSongMeta(id)
+		if (!meta)
+			return false
+		songs.value = [meta, ...songs.value.filter(song => song.id !== id)]
+		currentIdx.value = 0
+		selectSong(meta, false, startAt)
+		return true
+	}
+
+	function play() {
+		const el = audio
+		if (!el)
+			return
+		if (!currentSong.value && songs.value.length) {
+			playAt(0)
+			return
+		}
+		el.volume = muted.value ? 0 : volume.value
+		el.play().catch(() => {})
+	}
+
+	function pause() {
+		audio?.pause()
+	}
+
+	function togglePlay() {
+		if (playing.value)
+			pause()
+		else
+			play()
+	}
+
+	function step(offset: number) {
+		if (!songs.value.length)
+			return
+		if (currentIdx.value < 0) {
+			playAt(0)
+			return
+		}
+		// 播了一会儿时点「上一首」应重播当前曲
+		if (offset < 0 && currentSec.value > 3) {
+			seekTo(0)
+			return
+		}
+		let next = currentIdx.value + offset
+		if (next < 0)
+			next = songs.value.length - 1
+		if (next >= songs.value.length)
+			next = 0
+		playAt(next)
+	}
+
+	function stepNext() {
+		if (mode.value === 'random' && songs.value.length > 1) {
+			let next = currentIdx.value
+			while (next === currentIdx.value)
+				next = Math.floor(Math.random() * songs.value.length)
+			playAt(next)
+			return
+		}
+		step(1)
+	}
+
+	function cycleMode() {
+		const order: PlayMode[] = ['list', 'single', 'random']
+		mode.value = order[(order.indexOf(mode.value) + 1) % order.length]!
+		localStorage.setItem(STORAGE_MODE, mode.value)
+	}
+
+	function seekTo(seconds: number) {
+		const el = audio
+		if (!el || !Number.isFinite(seconds))
+			return
+		const limit = Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.2 : seconds
+		el.currentTime = Math.min(Math.max(0, seconds), Math.max(0, limit))
+		currentSec.value = el.currentTime
+		syncLyric(el.currentTime)
+	}
+
+	function seekToRatio(ratio: number) {
+		const el = audio
+		if (!el || !Number.isFinite(el.duration) || el.duration <= 0)
+			return
+		seekTo(el.duration * Math.min(1, Math.max(0, ratio)))
+	}
+
+	function setVolume(value: number) {
+		volume.value = Math.min(1, Math.max(0, value))
+		if (audio) {
+			audio.volume = volume.value
+			audio.muted = false
+		}
+		muted.value = false
+		try {
+			localStorage.setItem(STORAGE_VOLUME, String(volume.value))
+		}
+		catch {}
+	}
+
+	function toggleMute() {
+		muted.value = !muted.value
+		if (audio)
+			audio.muted = muted.value
+	}
+
+	// ---------- 设置 ----------
+
+	function setSetting(key: keyof MusicSettings, value: boolean) {
+		settings.value = { ...settings.value, [key]: value }
+		try {
+			localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings.value))
+		}
+		catch {}
+	}
+
+	// ---------- 系统媒体会话 ----------
+
+	function updateMediaSession() {
+		const song = currentSong.value
+		if (!('mediaSession' in navigator))
+			return
+		if (!song) {
+			navigator.mediaSession.metadata = null
+			return
+		}
+		navigator.mediaSession.metadata = new MediaMetadata({
+			title: song.name,
+			artist: song.artist,
+			artwork: song.pic ? [{ src: song.pic, sizes: '300x300' }] : [],
+		})
+	}
+
+	// ---------- 进度持久化 ----------
+
+	function persistProgress() {
+		const song = currentSong.value
+		if (!song)
+			return
+		try {
+			localStorage.setItem(STORAGE_PROGRESS, JSON.stringify({
+				songId: song.id,
+				time: audio?.currentTime ?? 0,
+				at: Date.now(),
+			}))
+		}
+		catch {}
+	}
+
+	function restoreProgress() {
+		try {
+			const saved = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) ?? 'null') as { songId?: string, time?: number, at?: number } | null
+			if (!saved?.songId || Date.now() - (saved.at ?? 0) > 2 * 60 * 60 * 1000)
+				return
+			const index = songs.value.findIndex(song => song.id === saved.songId)
+			if (index < 0)
+				return
+			currentIdx.value = index
+			selectSong(songs.value[index]!, false, Number(saved.time) || 0)
+		}
+		catch {}
+	}
+
+	function restoreStoredSettings() {
+		if (typeof localStorage === 'undefined')
+			return
+		const savedMode = localStorage.getItem(STORAGE_MODE)
+		if (savedMode === 'list' || savedMode === 'single' || savedMode === 'random')
+			mode.value = savedMode
+		// 注意：localStorage 里没有音量时 Number(null) === 0，会让新访客静音
+		const savedVolume = localStorage.getItem(STORAGE_VOLUME)
+		const volumeValue = savedVolume === null ? Number.NaN : Number(savedVolume)
+		if (Number.isFinite(volumeValue) && volumeValue >= 0 && volumeValue <= 1)
+			volume.value = volumeValue
+		try {
+			const savedSettings = JSON.parse(localStorage.getItem(STORAGE_SETTINGS) ?? 'null') as Partial<MusicSettings> | null
+			if (savedSettings)
+				settings.value = { ...DEFAULT_SETTINGS, ...savedSettings }
+		}
+		catch {}
+	}
+
+	// ---------- 初始化 ----------
+
+	async function init() {
+		if (initialized || typeof window === 'undefined')
+			return
+		initialized = true
+		restoreStoredSettings()
+		ensureAudio()
+		window.addEventListener('pagehide', persistProgress)
+		if ('mediaSession' in navigator) {
+			navigator.mediaSession.setActionHandler('play', play)
+			navigator.mediaSession.setActionHandler('pause', pause)
+			navigator.mediaSession.setActionHandler('previoustrack', () => step(-1))
+			navigator.mediaSession.setActionHandler('nexttrack', stepNext)
+		}
+		await loadPlaylist()
+		restoreProgress()
+	}
+
+	/** 当前时间（非响应式，供 rAF 里逐帧读取，避免整树重渲染） */
+	function getCurrentTime(): number {
+		return audio?.currentTime ?? 0
+	}
+
+	function dispose() {
+		stopFrame()
+		persistProgress()
+		audio?.pause()
+		if (audio) {
+			audio.src = ''
+			audio.load()
+		}
+	}
+
+	return {
+		// state
+		status,
+		songs,
+		currentIdx,
+		playing,
+		mode,
+		volume,
+		muted,
+		duration,
+		currentSec,
+		progress,
+		lrcLines,
+		lrcIndex,
+		wordIndex,
+		lyricStatus,
+		effects,
+		settings,
+		// getters
+		currentSong,
+		currentLine,
+		currentEffect,
+		hasSong,
+		playlistLabel,
+		durationLabel,
+		progressLabel,
+		// actions
+		init,
+		loadPlaylist,
+		playAt,
+		playSongById,
+		prepareSongById,
+		play,
+		pause,
+		togglePlay,
+		step,
+		stepNext,
+		cycleMode,
+		seekTo,
+		seekToRatio,
+		setVolume,
+		toggleMute,
+		setSetting,
+		persistProgress,
+		getCurrentTime,
+		dispose,
+	}
+})
