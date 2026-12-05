@@ -12,8 +12,8 @@
 # 做四件事：
 #   1. 安装 php-fpm + 必要扩展 + git + certbot
 #   2. 克隆 injahow/meting-api 到 /www/wwwroot/meting-api
-#   3. 写入 nginx 反代配置并 reload
-#   4. 用 Let's Encrypt 签发 api.hcbu.cn 证书并 reload
+#   3. 先用临时 80 配置签发证书，再写入正式 nginx 反代配置
+#   4. 自测歌单接口
 
 set -Eeuo pipefail
 
@@ -51,10 +51,22 @@ fi
 
 chown -R www-data:www-data "$APP_DIR"
 
-echo "==> 写入 nginx 配置"
-sed "s|__PHP_FPM_SOCK__|$PHP_FPM_SOCK|g" \
-  "$SCRIPT_DIR/meting-api.conf" \
-  > "/etc/nginx/sites-available/${DOMAIN}"
+echo "==> 写入临时 nginx 配置（仅 80 端口，用于证书验证）"
+cat > "/etc/nginx/sites-available/${DOMAIN}" << NGINX_TMP
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 200 'ok';
+    }
+}
+NGINX_TMP
 ln -sf "/etc/nginx/sites-available/${DOMAIN}" "/etc/nginx/sites-enabled/${DOMAIN}"
 
 nginx -t && systemctl reload nginx
@@ -62,6 +74,11 @@ nginx -t && systemctl reload nginx
 echo "==> 签发证书（需要 DNS 已指向本机且 80 可达）"
 certbot certonly --webroot -w /var/www/certbot -d "$DOMAIN" \
   --email "$CERT_EMAIL" --agree-tos --non-interactive
+
+echo "==> 写入正式 nginx 配置（含 SSL）"
+sed "s|__PHP_FPM_SOCK__|$PHP_FPM_SOCK|g" \
+  "$SCRIPT_DIR/meting-api.conf" \
+  > "/etc/nginx/sites-available/${DOMAIN}"
 
 nginx -t && systemctl reload nginx
 
