@@ -114,14 +114,20 @@ export default defineAppConfig({
 		{
 			title: '',
 			items: [
-				{ icon: 'tabler:files', text: '文章', url: '/' },
+				{
+					icon: 'tabler:files',
+					text: '文章',
+					url: '/',
+					// 标签/分类/归档收进「文章」的二级菜单
+					children: [
+						{ icon: 'tabler:tags', text: '标签', url: '/tags' },
+						{ icon: 'tabler:folder', text: '分类', url: '/categories' },
+						{ icon: 'tabler:archive', text: '归档', url: '/archive' },
+					],
+				},
 				{ icon: 'tabler:message-2', text: '碎碎念', url: '/speaks' },
-				{ icon: 'tabler:tags', text: '标签', url: '/tags' },
-				{ icon: 'tabler:folder', text: '分类', url: '/categories' },
 				{ icon: 'tabler:planet', text: '朋友圈', url: '/fcircle' },
-				{ icon: 'tabler:music', text: '音乐', url: '/music' },
 				{ icon: 'tabler:link', text: '友链', url: '/link' },
-				{ icon: 'tabler:archive', text: '归档', url: '/archive' },
 			],
 		},
 	] satisfies Nav,

@@ -1,11 +1,43 @@
 <script setup lang="ts">
+import type { NavItem } from '~/types/nav'
+
 const appConfig = useAppConfig()
 const layoutStore = useLayoutStore()
 const searchStore = useSearchStore()
+const route = useRoute()
 const { sidebarCollapsed, collapseReady } = storeToRefs(layoutStore)
 
 const { text } = useTextSelection()
 const debouncedSelection = refDebounced(text)
+
+/** 一级菜单展开状态（按 url 记录），命中二级项路由时自动展开 */
+const expanded = reactive<Record<string, boolean>>({})
+
+function isChildActive(url: string) {
+	return route.path === url || route.path.startsWith(`${url}/`)
+}
+
+/** 首页或任一二菜单项激活时，一级「文章」保持高亮 */
+function isSectionActive(item: NavItem) {
+	return route.path === item.url || (item.children?.some(child => isChildActive(child.url)) ?? false)
+}
+
+function isExpanded(item: NavItem) {
+	return expanded[item.url] ?? false
+}
+
+function toggleExpanded(item: NavItem) {
+	expanded[item.url] = !isExpanded(item)
+}
+
+watch(() => route.path, () => {
+	for (const group of appConfig.nav) {
+		for (const item of group.items) {
+			if (item.children?.some(child => isChildActive(child.url)))
+				expanded[item.url] = true
+		}
+	}
+}, { immediate: true })
 </script>
 
 <template>
@@ -54,7 +86,49 @@ const debouncedSelection = refDebounced(text)
 
 			<menu>
 				<li v-for="(item, itemIndex) in group.items" :key="itemIndex">
-					<UtilLink :to="item.url" class="sidebar-nav-item">
+					<template v-if="item.children?.length">
+						<div
+							class="sidebar-nav-item nav-parent"
+							:class="{
+								'is-active': isSectionActive(item),
+								'is-open': isExpanded(item),
+							}"
+						>
+							<UtilLink class="nav-parent-link" :to="item.url">
+								<Icon :name="item.icon" />
+								<span class="nav-text">{{ item.text }}</span>
+							</UtilLink>
+
+							<button
+								class="nav-toggle"
+								type="button"
+								:aria-expanded="isExpanded(item)"
+								:aria-controls="`nav-submenu-${groupIndex}-${itemIndex}`"
+								:aria-label="isExpanded(item) ? `收起${item.text}菜单` : `展开${item.text}菜单`"
+								@click="toggleExpanded(item)"
+							>
+								<Icon name="tabler:chevron-down" />
+							</button>
+						</div>
+
+						<div
+							:id="`nav-submenu-${groupIndex}-${itemIndex}`"
+							class="nav-submenu"
+							:class="{ 'is-open': isExpanded(item) }"
+						>
+							<menu class="nav-submenu-inner">
+								<li v-for="(child, childIndex) in item.children" :key="childIndex">
+									<UtilLink :to="child.url" class="sidebar-nav-item nav-subitem">
+										<Icon :name="child.icon" />
+										<span class="nav-text">{{ child.text }}</span>
+										<Icon v-if="isExtLink(child.url)" class="external-tip" name="tabler:arrow-up-right" />
+									</UtilLink>
+								</li>
+							</menu>
+						</div>
+					</template>
+
+					<UtilLink v-else :to="item.url" class="sidebar-nav-item">
 						<Icon :name="item.icon" />
 						<span class="nav-text">{{ item.text }}</span>
 						<Icon v-if="isExtLink(item.url)" class="external-tip" name="tabler:arrow-up-right" />
@@ -174,7 +248,7 @@ const debouncedSelection = refDebounced(text)
 	place-items: center;
 	position: fixed;
 	inset-inline-start: 0;
-	top: 50%;
+	top: 1rem; // 与页面顶部/标题齐平，不再垂直居中
 	padding: 0.5rem 0.3rem;
 	border: 1px solid var(--c-border);
 	box-shadow: var(--box-shadow-1), var(--box-shadow-2);
@@ -182,7 +256,6 @@ const debouncedSelection = refDebounced(text)
 	backdrop-filter: blur(0.5rem);
 	font-size: 1.2rem;
 	color: var(--c-text-2);
-	transform: translateY(-50%);
 	transition: color 0.2s, background-color 0.2s;
 	z-index: var(--z-index-popover);
 	border-start-start-radius: 0;
@@ -240,7 +313,8 @@ const debouncedSelection = refDebounced(text)
 	transition: all 0.2s;
 
 	&:hover,
-	&.router-link-active {
+	&.router-link-active,
+	&.is-active {
 		background-color: var(--c-bg-soft);
 		color: var(--c-text);
 	}
@@ -266,6 +340,100 @@ const debouncedSelection = refDebounced(text)
 	> .external-tip {
 		opacity: 0.5;
 		font-size: 1em;
+	}
+
+	// 带二级菜单的一级行：链接与展开箭头共占一行，整行共用 hover/active 底色
+	&.nav-parent {
+		gap: 0;
+		padding: 0;
+
+		> .nav-parent-link {
+			display: flex;
+			flex-grow: 1;
+			align-items: center;
+			gap: 0.5em;
+			min-width: 0;
+			padding: 0.5em 0 0.5em 1em;
+
+			> .iconify {
+				font-size: 1.5em;
+			}
+
+			> .nav-text {
+				flex-grow: 1;
+				overflow: hidden;
+				white-space: nowrap;
+				text-overflow: ellipsis;
+			}
+		}
+
+		> .nav-toggle {
+			display: grid;
+			flex-shrink: 0;
+			place-items: center;
+			padding: 0.5em 0.9em 0.5em 0.4em;
+			color: var(--c-text-3);
+			transition: color 0.2s;
+
+			&:hover {
+				color: var(--c-primary);
+			}
+
+			&:focus-visible {
+				border-radius: 0.5em;
+				outline: 2px solid var(--c-primary);
+				outline-offset: -2px;
+			}
+
+			> .iconify {
+				font-size: 1.1em;
+				transition: transform 0.25s ease;
+			}
+		}
+
+		&.is-open > .nav-toggle > .iconify {
+			transform: rotate(180deg);
+		}
+	}
+}
+
+// 二级菜单：grid-template-rows 0fr ↔ 1fr 实现平滑高度过渡，收起后不可聚焦
+.nav-submenu {
+	display: grid;
+	grid-template-rows: 0fr;
+	visibility: hidden;
+	opacity: 0;
+	transition:
+		grid-template-rows 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+		opacity 0.2s ease,
+		visibility 0s 0.28s;
+
+	&.is-open {
+		grid-template-rows: 1fr;
+		visibility: visible;
+		opacity: 1;
+		transition:
+			grid-template-rows 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+			opacity 0.24s ease 0.04s,
+			visibility 0s;
+	}
+
+	> .nav-submenu-inner {
+		overflow: hidden;
+		min-height: 0;
+	}
+
+	li {
+		margin: 0.25em 0;
+	}
+}
+
+.nav-subitem {
+	padding: 0.45em 1em 0.45em 2.8em;
+	font-size: 0.92em;
+
+	> .iconify {
+		font-size: 1.35em;
 	}
 }
 
@@ -298,7 +466,10 @@ const debouncedSelection = refDebounced(text)
 @media (prefers-reduced-motion: reduce) {
 	#blog-sidebar.collapse-ready,
 	.sidebar-expand-enter-active,
-	.sidebar-expand-leave-active {
+	.sidebar-expand-leave-active,
+	.nav-submenu,
+	.nav-submenu.is-open,
+	.sidebar-nav-item.nav-parent > .nav-toggle > .iconify {
 		transition: none;
 	}
 }

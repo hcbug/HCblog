@@ -7,6 +7,7 @@ onMounted(() => layoutStore.restoreCollapsed())
 </script>
 
 <template>
+<BlogAmbientBackdrop />
 <NuxtLoadingIndicator />
 <NuxtRouteAnnouncer :style="{ position: 'absolute' }" />
 <BlogSkipToContent />
@@ -39,6 +40,14 @@ $collapse-ease: cubic-bezier(0.4, 0, 0.2, 1);
 	justify-content: center;
 	gap: 1rem;
 	min-width: 0;
+}
+
+// 播放器停靠右侧栏时，把侧栏视口缩短，底部留出胶囊停靠的位置，避免盖住最后一个 widget
+@media not (max-width: $breakpoint-widescreen) {
+	html.music-docked #blog-aside {
+		height: calc(100vh - 6.5rem);
+		height: calc(100dvh - 6.5rem);
+	}
 }
 
 #blog-sidebar, #blog-aside {
