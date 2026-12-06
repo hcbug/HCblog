@@ -1,39 +1,28 @@
 <script setup lang="ts">
 /**
- * 「更多控制」浮层（参考图三）：音量条 + 2x3 工具网格 + 翻译语言行。
- * 翻译 / 歌词特效 / HDR 直接写 store.settings，字号与歌单视图由父组件管理。
+ * 「更多控制」浮层：音量条 + 翻译 / 歌词特效 / HDR 三个工具开关。
+ * 选项直接写 store.settings；字号、复制歌词、播放列表等入口已从工具栏移除。
  */
 import { isHdrDisplay } from '../../utils/hdr'
 
-const props = defineProps<{
-	/** 当前字号档位名称 */
-	fontLabel: string
-	/** 歌单视图是否展开 */
-	playlistOpen: boolean
-}>()
-
 const emit = defineEmits<{
 	close: []
-	togglePlaylist: []
-	cycleFont: []
 }>()
 
 const musicStore = useMusicStore()
-const { show: showToast } = useToast()
 const { settings, volume, muted } = storeToRefs(musicStore)
 
 const rootEl = useTemplateRef<HTMLDivElement>('menu')
 
-const volumePercent = computed(() => Math.round((muted.value ? 0 : volume.value) * 100))
-const muteLabel = computed(() => (muted.value ? '取消静音' : '静音'))
-
+// Tabler 音量图标：volume=双弧（最大）、volume-2=单弧（较小）、volume-off=静音
 const volumeIcon = computed(() => {
 	if (muted.value || volume.value <= 0)
 		return 'tabler:volume-off'
-	if (volume.value < 0.4)
-		return 'tabler:volume'
-	return volume.value < 0.75 ? 'tabler:volume-2' : 'tabler:volume-3'
+	return volume.value <= 0.5 ? 'tabler:volume-2' : 'tabler:volume'
 })
+
+const volumePercent = computed(() => `${Math.round((muted.value ? 0 : volume.value) * 100)}%`)
+const muteLabel = computed(() => (muted.value ? '取消静音' : '静音'))
 
 // HDR 只在支持 HDR 的屏幕上才标记为可用；这里只做状态提示，开关本身始终可以切换
 const hdrSupported = ref(false)
@@ -52,25 +41,6 @@ function toggleEffects() {
 
 function toggleHdr() {
 	musicStore.setSetting('hdr', !settings.value.hdr)
-}
-
-/** 复制当前这句歌词（开启翻译时连同译文一起复制） */
-async function copyLyrics() {
-	const line = musicStore.currentLine
-	if (!line) {
-		showToast('暂无歌词可复制', { icon: 'tabler:alert-triangle' })
-		return
-	}
-	const text = settings.value.translate && line.trans
-		? `${line.text}\n${line.trans}`
-		: line.text
-	try {
-		await navigator.clipboard.writeText(text)
-		showToast('歌词已复制', { icon: 'tabler:circle-check' })
-	}
-	catch {
-		showToast('复制失败，请手动选择歌词', { icon: 'tabler:alert-triangle' })
-	}
 }
 
 // 点击浮层外部收起（更多按钮自己负责开关，这里不抢它的点击）
@@ -104,7 +74,7 @@ onBeforeUnmount(() => {
 	aria-label="更多播放设置"
 >
 	<!-- 音量 -->
-	<div class="volume-row">
+	<div class="volume-row" :style="{ '--volume-p': volumePercent }">
 		<button class="menu-icon-btn" :aria-label="muteLabel" :title="muteLabel" @click="musicStore.toggleMute()">
 			<Icon :name="volumeIcon" />
 		</button>
@@ -118,10 +88,10 @@ onBeforeUnmount(() => {
 			aria-label="音量"
 			@input="onVolumeInput"
 		>
-		<span class="volume-value">{{ volumePercent }}%</span>
+		<span class="volume-value">{{ volumePercent }}</span>
 	</div>
 
-	<!-- 2x3 工具网格 -->
+	<!-- 工具网格：翻译 / 歌词特效 / HDR -->
 	<div class="menu-grid">
 		<button
 			class="menu-btn"
@@ -132,10 +102,6 @@ onBeforeUnmount(() => {
 		>
 			<Icon name="tabler:language" />
 			<span>翻译</span>
-		</button>
-		<button class="menu-btn" :aria-label="`切换歌词字号，当前${props.fontLabel}`" @click="emit('cycleFont')">
-			<Icon name="tabler:letter-case" />
-			<span>字号</span>
 		</button>
 		<button
 			class="menu-btn"
@@ -157,28 +123,6 @@ onBeforeUnmount(() => {
 			<Icon name="tabler:brightness-half" />
 			<span>HDR</span>
 		</button>
-		<button class="menu-btn" aria-label="复制当前歌词" @click="copyLyrics">
-			<Icon name="tabler:copy" />
-			<span>复制歌词</span>
-		</button>
-		<button
-			class="menu-btn"
-			:class="{ active: playlistOpen }"
-			:aria-pressed="playlistOpen"
-			aria-label="播放列表"
-			@click="emit('togglePlaylist')"
-		>
-			<Icon name="tabler:playlist" />
-			<span>播放列表</span>
-		</button>
-	</div>
-
-	<!-- 翻译语言 -->
-	<div class="lang-row" aria-label="翻译语言：简体中文">
-		<Icon class="lang-icon" name="tabler:language" />
-		<span class="lang-name">翻译语言</span>
-		<span class="lang-value">简体中文</span>
-		<Icon class="lang-arrow" name="tabler:chevron-right" />
 	</div>
 </div>
 </template>
@@ -231,6 +175,7 @@ onBeforeUnmount(() => {
 	}
 }
 
+// 音量滑杆：轨道用主色蓝色按比例填充（--volume-p），滑块只在 hover/focus 时出现
 .volume-slider {
 	flex: 1 1 auto;
 	height: 0.9rem;
@@ -242,31 +187,57 @@ onBeforeUnmount(() => {
 	&::-webkit-slider-runnable-track {
 		height: 0.22rem;
 		border-radius: 1rem;
-		background-color: var(--c-bg-soft);
+		background:
+			linear-gradient(
+				to right,
+				var(--c-primary) var(--volume-p, 0%),
+				color-mix(in srgb, var(--c-text-3) 32%, transparent) var(--volume-p, 0%)
+			);
 	}
 
 	&::-webkit-slider-thumb {
+		opacity: 0;
 		width: 0.7rem;
 		height: 0.7rem;
 		margin-top: -0.24rem;
 		border-radius: 50%;
 		box-shadow: var(--box-shadow-1);
 		background-color: var(--c-primary);
+		transition: opacity 0.18s;
 		appearance: none;
 	}
 
 	&::-moz-range-track {
 		height: 0.22rem;
 		border-radius: 1rem;
-		background-color: var(--c-bg-soft);
+		background-color: color-mix(in srgb, var(--c-text-3) 32%, transparent);
+	}
+
+	&::-moz-range-progress {
+		height: 0.22rem;
+		border-radius: 1rem;
+		background-color: var(--c-primary);
 	}
 
 	&::-moz-range-thumb {
+		opacity: 0;
 		width: 0.7rem;
 		height: 0.7rem;
 		border: none;
 		border-radius: 50%;
 		background-color: var(--c-primary);
+		transition: opacity 0.18s;
+	}
+
+	&:hover,
+	&:focus-visible {
+		&::-webkit-slider-thumb {
+			opacity: 1;
+		}
+
+		&::-moz-range-thumb {
+			opacity: 1;
+		}
 	}
 
 	&:focus-visible {
@@ -328,39 +299,11 @@ onBeforeUnmount(() => {
 	}
 }
 
-/* ---------- 翻译语言 ---------- */
-
-.lang-row {
-	display: flex;
-	align-items: center;
-	gap: 0.45rem;
-	padding: 0.35rem 0.15rem 0.05rem;
-	border-top: 1px solid var(--c-border);
-	font-size: 0.76rem;
-	color: var(--c-text-2);
-}
-
-.lang-icon {
-	font-size: 0.95rem;
-	color: var(--c-text-2);
-}
-
-.lang-name {
-	flex: 1 1 auto;
-}
-
-.lang-value {
-	color: var(--c-text-3);
-}
-
-.lang-arrow {
-	font-size: 0.9rem;
-	color: var(--c-text-3);
-}
-
 @media (prefers-reduced-motion: reduce) {
 	.menu-icon-btn,
-	.menu-btn {
+	.menu-btn,
+	.volume-slider::-webkit-slider-thumb,
+	.volume-slider::-moz-range-thumb {
 		transition: none;
 	}
 }

@@ -13,13 +13,11 @@ const router = useRouter()
 const music = useMusicStore()
 const colorMode = useColorMode()
 const toast = useToast()
+const requestUrl = useRequestURL()
 const isMobile = useMediaQuery('(max-width: 768px)')
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
 
 const { playing, currentSong, currentSec, lrcLines, lrcIndex, wordIndex, lyricStatus, effects, settings } = storeToRefs(music)
-
-const LYRIC_SCALES = [0.94, 1.06, 1.2]
-const FONT_LABELS = ['小', '中', '大'] as const
 
 // 初始分享参数只读一次，之后地址栏由页面接管
 const initialId = typeof route.query.id === 'string' ? route.query.id : ''
@@ -27,34 +25,52 @@ const initialStart = parseStart(route.query.start)
 
 const booting = ref(true)
 const bootError = ref(false)
+/** 自动播放被浏览器拦截：底部播放键脉冲提示，点一下即可开始 */
 const needsGesture = ref(false)
+/** 音频元信息都没拿到（duration === 0），多半是直链失效/网络问题 */
 const audioFailed = ref(false)
+const toolsOpen = ref(false)
 const coverVisible = ref(true)
 const playlistOpen = ref(false)
 const hdrSupported = ref(false)
-const lyricScaleIndex = ref(1)
+const toolsAnchor = useTemplateRef<HTMLDivElement>('tools-anchor')
 // 先按浅色渲染（与 SSR 一致），挂载后再读真实主题，避免水合类名不一致
 const isLight = ref(true)
 
 const hasSong = computed(() => !!currentSong.value)
-const lyricScale = computed(() => LYRIC_SCALES[lyricScaleIndex.value] ?? 1)
-const showGesture = computed(() => needsGesture.value && hasSong.value && !playlistOpen.value)
 const showFallback = computed(() => !booting.value && !hasSong.value)
 const pageTitle = computed(() => currentSong.value ? `${currentSong.value.name} - 沉浸式播放` : '沉浸式播放')
 const pageDescription = computed(() => currentSong.value
 	? `正在听 ${currentSong.value.artist} 的《${currentSong.value.name}》，逐字歌词、情绪特效与沉浸式播放。`
 	: '把整块屏幕让给歌词的沉浸式音乐播放器。')
+/** 封面是站内相对的 /api/pic 代理，分享元数据必须还原成绝对地址 */
+const ogImage = computed(() => {
+	const pic = currentSong.value?.pic
+	if (!pic)
+		return undefined
+	try {
+		return new URL(pic, requestUrl.origin).href
+	}
+	catch {
+		return undefined
+	}
+})
 
 useSeoMeta({
 	title: () => pageTitle.value,
 	description: () => pageDescription.value,
 	ogTitle: () => pageTitle.value,
 	ogDescription: () => pageDescription.value,
-	ogImage: () => currentSong.value?.pic,
+	ogImage: () => ogImage.value,
 })
 
 useHead({
 	meta: [{ name: 'theme-color', content: '#080b14' }],
+})
+
+// 顶栏「工具」浮层：点面板外面或按 ESC 收起
+onClickOutside(toolsAnchor, () => {
+	toolsOpen.value = false
 })
 
 // 页面开着时锁住背景滚动，离开自动恢复
@@ -159,37 +175,6 @@ async function retryBoot() {
 		scheduleGestureCheck()
 }
 
-/** 中央播放键：在用户手势里重新播放，顺带兜底音频直链过期的情况 */
-function startPlayback() {
-	needsGesture.value = false
-	if (!music.hasSong) {
-		retryBoot()
-		return
-	}
-	music.play()
-	clearGestureTimer()
-	gestureTimer = setTimeout(() => {
-		if (!alive || music.playing)
-			return
-		needsGesture.value = true
-		audioFailed.value = music.duration <= 0
-	}, 1600)
-}
-
-async function retryAudio() {
-	const song = music.currentSong
-	needsGesture.value = false
-	if (!song) {
-		await retryBoot()
-		return
-	}
-	const ok = await music.playSongById(song.id, resumePoint())
-	if (!ok)
-		toast.show('重试失败，检查一下网络后再试', { icon: 'tabler:alert-triangle' })
-	else if (!music.playing)
-		scheduleGestureCheck()
-}
-
 // ---------- 页面操作 ----------
 
 function goBack() {
@@ -206,12 +191,13 @@ function goHome() {
 	router.push('/')
 }
 
-function cycleFont() {
-	lyricScaleIndex.value = (lyricScaleIndex.value + 1) % LYRIC_SCALES.length
-	toast.show(`歌词字号：${FONT_LABELS[lyricScaleIndex.value]}`, { icon: 'tabler:letter-case' })
+function openPlaylist() {
+	toolsOpen.value = false
+	playlistOpen.value = true
 }
 
 async function share() {
+	toolsOpen.value = false
 	const song = currentSong.value
 	if (!song)
 		return
@@ -231,6 +217,13 @@ async function share() {
 function onKeydown(e: KeyboardEvent) {
 	if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)
 		return
+	if (e.key === 'Escape') {
+		if (toolsOpen.value) {
+			e.preventDefault()
+			toolsOpen.value = false
+		}
+		return
+	}
 	const target = e.target instanceof HTMLElement ? e.target : null
 	if (target?.closest('input, textarea, select, [contenteditable="true"], [role="slider"]'))
 		return
@@ -269,7 +262,7 @@ onBeforeUnmount(() => {
 	music.persistProgress()
 })
 
-// 播放状态变化：收起播放键，暂停时把进度写回地址栏
+// 播放状态变化：收起播放键提示，暂停时把进度写回地址栏
 watch(playing, (value) => {
 	if (value) {
 		needsGesture.value = false
@@ -283,11 +276,19 @@ watch(playing, (value) => {
 		syncQuery(currentSong.value.id, currentSec.value)
 })
 
+// 元信息一旦加载出来，就不再提示「音频没准备好」
+watch(() => music.duration, (value) => {
+	if (value > 0)
+		audioFailed.value = false
+})
+
 // 切歌：地址栏跟着换 id，从头开始
 watch(() => currentSong.value?.id, (id) => {
 	if (!booted || !id)
 		return
 	needsGesture.value = false
+	audioFailed.value = false
+	toolsOpen.value = false
 	syncQuery(id, 0, true)
 	if (!music.playing)
 		scheduleGestureCheck()
@@ -332,7 +333,6 @@ useIntervalFn(() => {
 <div
 	class="music-page"
 	:class="{ 'is-light': isLight, 'is-cover-hidden': !coverVisible }"
-	:style="{ '--lyric-scale': lyricScale }"
 >
 	<BlogMusicStageBackdrop :pic="currentSong?.pic ?? ''" :light="isLight" />
 
@@ -349,17 +349,45 @@ useIntervalFn(() => {
 			<span v-if="currentSong" class="topbar-song">{{ currentSong.name }}</span>
 		</p>
 
-		<button
-			type="button"
-			class="cover-toggle"
-			:class="{ active: coverVisible }"
-			:aria-pressed="coverVisible"
-			:title="coverVisible ? '收起封面，专注歌词' : '显示封面'"
-			@click="coverVisible = !coverVisible"
-		>
-			<Icon name="tabler:photo" />
-			<span>封面</span>
-		</button>
+		<div class="topbar-actions">
+			<button
+				type="button"
+				class="topbar-pill cover-toggle"
+				:class="{ active: coverVisible }"
+				:aria-pressed="coverVisible"
+				:title="coverVisible ? '收起封面，专注歌词' : '显示封面'"
+				@click="coverVisible = !coverVisible"
+			>
+				<Icon name="tabler:photo" />
+				<span>封面</span>
+			</button>
+
+			<div ref="tools-anchor" class="tools-anchor">
+				<button
+					type="button"
+					class="topbar-pill tools-toggle"
+					:class="{ active: toolsOpen }"
+					aria-haspopup="dialog"
+					:aria-expanded="toolsOpen"
+					title="更多工具"
+					aria-label="更多工具"
+					@click="toolsOpen = !toolsOpen"
+				>
+					<Icon name="tabler:dots" />
+					<span>工具</span>
+				</button>
+
+				<Transition name="tools-pop">
+					<div v-if="toolsOpen" class="tools-pop">
+						<BlogMusicStageTools
+							:hdr-supported="hdrSupported"
+							@close="toolsOpen = false"
+							@share="share"
+						/>
+					</div>
+				</Transition>
+			</div>
+		</div>
 	</header>
 
 	<section class="stage-main" aria-label="沉浸式播放舞台">
@@ -405,7 +433,7 @@ useIntervalFn(() => {
 			<span class="now-name">{{ currentSong.name }}</span>
 			<span class="now-artist">{{ currentSong.artist }}</span>
 		</span>
-		<BlogMusicInfoDots :name="currentSong.name" :artist="currentSong.artist" :playing="playing" align="end" />
+		<BlogMusicCountdownDots />
 	</div>
 
 	<h1 v-if="!coverVisible || !currentSong" class="visually-hidden">
@@ -413,31 +441,11 @@ useIntervalFn(() => {
 	</h1>
 
 	<BlogMusicStageControls
-		:lyric-scale="lyricScaleIndex"
-		:hdr-supported="hdrSupported"
+		:needs-gesture="needsGesture"
+		:audio-failed="audioFailed"
 		:cover-hidden="!coverVisible"
-		@cycle-font="cycleFont"
-		@open-playlist="playlistOpen = true"
-		@share="share"
+		@open-playlist="openPlaylist"
 	/>
-
-	<Transition name="gesture">
-		<div v-if="showGesture" class="stage-gesture">
-			<div class="gesture-pill">
-				<button type="button" class="gesture-play" aria-label="开始播放" @click="startPlayback">
-					<span class="gesture-pulse" aria-hidden="true" />
-					<Icon name="tabler:player-play-filled" />
-				</button>
-				<span class="gesture-copy">
-					<span class="gesture-title">点按开始播放</span>
-					<span class="gesture-text">浏览器拦截了自动播放，需要你轻轻点一下</span>
-				</span>
-				<button v-if="audioFailed" type="button" class="gesture-retry" @click="retryAudio">
-					重试
-				</button>
-			</div>
-		</div>
-	</Transition>
 
 	<Transition name="fallback">
 		<div v-if="showFallback" class="stage-fallback" role="status">
@@ -476,7 +484,7 @@ useIntervalFn(() => {
 	--stage-accent: #A8C0FF;
 	--stage-accent-soft: rgb(168 192 255 / 22%);
 	--stage-pad-x: clamp(1.75rem, 6.5vw, 8.5rem);
-	--stage-cover-col: clamp(18rem, 29vw, 30rem);
+	--stage-cover-col: clamp(17.5rem, 27vw, 25rem);
 	--stage-gap: clamp(2rem, 5vw, 5rem);
 
 	// 覆写主题 token：共用的歌词/三点组件会继承到浅色文字
@@ -581,7 +589,14 @@ useIntervalFn(() => {
 	color: var(--stage-ink-2);
 }
 
-.cover-toggle {
+.topbar-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.topbar-pill {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.35rem;
@@ -617,6 +632,35 @@ useIntervalFn(() => {
 	}
 }
 
+.tools-anchor {
+	display: inline-flex;
+	position: relative;
+}
+
+.tools-pop {
+	position: absolute;
+	inset-block-start: calc(100% + 0.65rem);
+	inset-inline-end: 0;
+	transform-origin: top right;
+	z-index: 40;
+}
+
+.tools-pop-enter-active,
+.tools-pop-leave-active {
+	transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tools-pop-enter-from,
+.tools-pop-leave-to {
+	opacity: 0;
+	transform: translateY(-0.35rem) scale(0.97);
+}
+
+// RTL：浮层挂在逻辑右侧，缩放原点也跟着翻
+:global([dir="rtl"]) .tools-pop {
+	transform-origin: top left;
+}
+
 // ---------- 主体 ----------
 
 .stage-main {
@@ -644,7 +688,7 @@ useIntervalFn(() => {
 
 .cover-slot {
 	width: 100%;
-	max-width: min(100%, 30rem);
+	max-width: min(100%, 25rem);
 }
 
 .stage-lyrics-col {
@@ -664,8 +708,7 @@ useIntervalFn(() => {
 .lyrics-slot {
 	flex: 1;
 	min-height: 0;
-	font-size: calc(clamp(1rem, 1.4vw, 1.2rem) * var(--lyric-scale, 1));
-	transition: font-size 0.25s ease;
+	font-size: clamp(1rem, 1.4vw, 1.2rem);
 }
 
 .lyrics-hint {
@@ -736,126 +779,6 @@ useIntervalFn(() => {
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	color: var(--stage-ink-3);
-}
-
-// ---------- 自动播放被拦截时的中央播放键 ----------
-
-// ---------- 自动播放被拦截时的播放提示胶囊 ----------
-
-.stage-gesture {
-	display: flex;
-	justify-content: center;
-	position: absolute;
-	inset-block-end: 12.2rem;
-	inset-inline: 0;
-	padding-inline: 1.1rem;
-	pointer-events: none;
-	z-index: 20;
-}
-
-.gesture-pill {
-	display: flex;
-	align-items: center;
-	gap: 0.85rem;
-	max-width: min(30rem, 100%);
-	padding: 0.5rem 0.95rem 0.5rem 0.5rem;
-	border: 1px solid rgb(255 255 255 / 16%);
-	border-radius: 3rem;
-	box-shadow: 0 1.2rem 2.8rem rgb(3 5 14 / 52%);
-	background: rgb(12 15 26 / 94%);
-	pointer-events: auto;
-}
-
-.gesture-play {
-	display: grid;
-	flex: none;
-	place-items: center;
-	position: relative;
-	width: 3.4rem;
-	height: 3.4rem;
-	border-radius: 50%;
-	box-shadow: 0 0.6rem 1.4rem rgb(0 0 0 / 36%);
-	background: #F7F8FF;
-	font-size: 1.35rem;
-	color: #0C1122;
-	transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s;
-
-	&:hover {
-		background: #FFF;
-		transform: scale(1.05);
-	}
-
-	&:active {
-		transform: scale(0.96);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--stage-accent);
-		outline-offset: 3px;
-	}
-
-	.iconify {
-		margin-inline-start: 0.14em;
-	}
-}
-
-.gesture-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 0.1rem;
-	min-width: 0;
-	text-align: start;
-}
-
-.gesture-title {
-	font-size: 0.9rem;
-	font-weight: 600;
-	letter-spacing: 0.03em;
-	color: var(--stage-ink);
-}
-
-.gesture-text {
-	font-size: 0.72rem;
-	color: var(--stage-ink-3);
-}
-
-.gesture-retry {
-	flex: none;
-	margin-inline-start: 0.3rem;
-	padding: 0.42em 0.95em;
-	border: 1px solid rgb(255 255 255 / 14%);
-	border-radius: 2em;
-	background: rgb(255 255 255 / 7%);
-	font-size: 0.72rem;
-	color: var(--stage-ink-2);
-	transition: background-color 0.2s;
-
-	&:hover {
-		background: rgb(255 255 255 / 14%);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--stage-accent);
-		outline-offset: 2px;
-	}
-}
-
-.gesture-pulse {
-	position: absolute;
-	inset: -0.42rem;
-	border: 1px solid rgb(255 255 255 / 38%);
-	border-radius: 50%;
-	animation: gesture-pulse 2.4s ease-out infinite;
-}
-
-.gesture-enter-active,
-.gesture-leave-active {
-	transition: opacity 0.3s ease;
-}
-
-.gesture-enter-from,
-.gesture-leave-to {
-	opacity: 0;
 }
 
 // ---------- 加载/加载失败的整页兜底 ----------
@@ -957,23 +880,6 @@ useIntervalFn(() => {
 	white-space: nowrap;
 }
 
-@keyframes gesture-pulse {
-	0% {
-		opacity: 0.7;
-		transform: scale(0.96);
-	}
-
-	70% {
-		opacity: 0;
-		transform: scale(1.35);
-	}
-
-	100% {
-		opacity: 0;
-		transform: scale(1.35);
-	}
-}
-
 // ---------- 平板/移动端 ----------
 
 @media (max-width: $breakpoint-widescreen) {
@@ -988,10 +894,28 @@ useIntervalFn(() => {
 	}
 
 	.stage-topbar {
-		height: calc(3.4rem + env(safe-area-inset-top));
+		height: calc(3.6rem + env(safe-area-inset-top));
 		padding-block: calc(0.5rem + env(safe-area-inset-top)) 0.5rem;
 		padding-inline: var(--stage-pad-x);
 		background: linear-gradient(to bottom, rgb(5 7 16 / 42%) 0%, rgb(5 7 16 / 0%) 100%);
+	}
+
+	.topbar-btn,
+	.topbar-pill {
+		min-height: 2.6rem;
+	}
+
+	.topbar-btn {
+		width: 2.6rem;
+		height: 2.6rem;
+	}
+
+	.topbar-pill {
+		padding: 0.4rem 0.85rem;
+	}
+
+	.tools-pop {
+		inset-block-start: calc(100% + 0.55rem);
 	}
 
 	.topbar-title {
@@ -1011,7 +935,7 @@ useIntervalFn(() => {
 	}
 
 	.cover-slot {
-		width: min(50vw, 12rem);
+		width: min(48vw, 11.5rem);
 		margin-inline: auto;
 	}
 
@@ -1026,7 +950,7 @@ useIntervalFn(() => {
 	}
 
 	.lyrics-slot {
-		font-size: calc(1.14rem * var(--lyric-scale, 1));
+		font-size: 1.14rem;
 	}
 
 	.lyrics-hint {
@@ -1037,35 +961,6 @@ useIntervalFn(() => {
 		display: flex;
 		margin-inline: var(--stage-pad-x);
 		margin-bottom: 0.2rem;
-	}
-
-	.stage-gesture {
-		inset-block-end: 14rem;
-		padding-inline: 0.85rem;
-	}
-
-	.gesture-pill {
-		gap: 0.65rem;
-		padding: 0.42rem 0.7rem 0.42rem 0.42rem;
-		border-radius: 2.6rem;
-	}
-
-	.gesture-play {
-		width: 2.9rem;
-		height: 2.9rem;
-		font-size: 1.15rem;
-	}
-
-	.gesture-title {
-		font-size: 0.82rem;
-	}
-
-	.gesture-text {
-		overflow: hidden;
-		max-width: 10.5rem;
-		font-size: 0.66rem;
-		white-space: nowrap;
-		text-overflow: ellipsis;
 	}
 
 	.stage-fallback {
@@ -1088,19 +983,20 @@ useIntervalFn(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.gesture-play,
 	.topbar-btn,
-	.cover-toggle,
+	.topbar-pill,
 	.fallback-btn {
 		transition: none;
 	}
 
-	.gesture-pulse {
-		animation: none;
+	.tools-pop-enter-active,
+	.tools-pop-leave-active {
+		transition: opacity 0.15s;
 	}
 
-	.lyrics-slot {
-		transition: none;
+	.tools-pop-enter-from,
+	.tools-pop-leave-to {
+		transform: none;
 	}
 }
 </style>

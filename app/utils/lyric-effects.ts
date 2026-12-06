@@ -1,11 +1,13 @@
 /**
- * 歌词情绪分析：不依赖 AI，用一些轻量规则给每一行歌词打「情绪标签」，
- * 供播放器决定放大、抖动、变暗、点题高亮（HDR）等特效。
+ * 歌词情绪分析：不依赖 AI，用轻量规则给每一行歌词打「情绪标签」，
+ * 供播放器决定放大、抖动、呢喃、点题句聚焦、唱完消散等特效。
  *
- * - 全曲重复次数最多的长句视为副歌（点题句），亮度拉到最高；
- * - 感叹句视为强调句，抖动 + 提亮；
- * - 省略号 / 短句视为呢喃，压低亮度；
- * - 其余为普通行。
+ * 规则思路（按情绪而不是按行号）：
+ * - 全曲重复次数最多的长句视为副歌（点题句），所有出现都聚焦，亮度最高；
+ * - 点题句前一句是情绪堆叠，标记强调；后一句是余韵，标记呢喃；
+ * - 感叹号 → 强调（放大 + 抖动）；
+ * - 问号 / 省略号 / 括号短句 → 呢喃（压低、虚化）；
+ * - 很短的句子 → 弱化，长句 → 正常铺陈。
  */
 
 import type { LrcLine } from './lyric'
@@ -35,7 +37,14 @@ function normalize(text: string): string {
 	return text.replace(PUNCT_RE, '').toLowerCase()
 }
 
-/** 分析整首歌的歌词，返回与入参等长的特效数组 */
+/** 判断是不是「一句歌词」而不是作词/作曲之类的信息行 */
+function isLyricLine(line: LrcLine): boolean {
+	const text = line.text.trim()
+	if (!text)
+		return false
+	return !/^(?:作词|作曲|编曲|混音|录音|母带|制作人|词|曲|演唱|op|sp|lyric|compose|arrange|mix)\b/i.test(text.replace(/[\s:：]/g, ' '))
+}
+
 export function analyzeLyricEffects(lines: LrcLine[]): LyricEffect[] {
 	const norms = lines.map(line => normalize(line.text))
 	const counts = new Map<string, number>()
@@ -65,23 +74,41 @@ export function analyzeLyricEffects(lines: LrcLine[]): LyricEffect[] {
 	return lines.map((line, index) => {
 		const text = line.text.trim()
 		const norm = norms[index] ?? ''
+
+		if (!isLyricLine(line)) {
+			return { kind: 'whisper', hdrTimes: 1.6, intensity: 0.1, dissolve: false }
+		}
+
 		let kind: LyricEffectKind = 'normal'
-		let intensity = 0.25
+		let intensity = 0.28
 
 		if (spotLines.has(index)) {
 			kind = 'spot'
 			intensity = 1
 		}
-		else if (/[！!]/.test(text)) {
+		else if (/[！!]/.test(text) || /!(?:\s|$)/.test(text)) {
 			kind = 'emphasis'
-			intensity = 0.75
+			intensity = 0.82
 		}
-		else if (/…|\.{3,}/.test(text) || /^[（(].*[）)]$/.test(text)) {
+		else if (/[？?…]|\.{3,}/.test(text)) {
 			kind = 'whisper'
-			intensity = 0.32
+			intensity = 0.42
+		}
+		else if (spotLines.has(index + 1)) {
+			// 副歌前的情绪堆叠
+			kind = 'emphasis'
+			intensity = 0.6
+		}
+		else if (spotLines.has(index - 1)) {
+			// 副歌后的余韵
+			kind = 'whisper'
+			intensity = 0.5
 		}
 		else if (norm.length <= 2) {
-			intensity = 0.15
+			intensity = 0.16
+		}
+		else if (norm.length >= 18) {
+			intensity = 0.34
 		}
 
 		const hdrTimes = kind === 'spot'

@@ -1,33 +1,25 @@
 <script setup lang="ts">
 /**
- * 播放页的「更多工具」浮层（形制参考图三：深色圆角面板 + 宫格按钮）。
- * 全部读写共享 store，页面只管布局，不重复实现播放逻辑。
+ * 播放页的「播放器工具」浮层（深色圆角面板 + 2×2 宫格）。
+ * 由页面顶栏右侧的「工具」按钮打开，全部读写共享 store，页面只管布局。
  */
 import type { MusicSettings } from '~/stores/music'
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
 	/** 当前屏幕是否支持 HDR 亮屏 */
 	hdrSupported?: boolean
-	/** 歌词字号档位 0/1/2 */
-	lyricScale?: number
 }>(), {
 	hdrSupported: false,
-	lyricScale: 1,
 })
 
 const emit = defineEmits<{
 	close: []
-	cycleFont: []
 	share: []
 }>()
 
 const store = useMusicStore()
-const { settings, currentSong, lrcLines } = storeToRefs(store)
+const { settings, currentSong } = storeToRefs(store)
 const toast = useToast()
-const { copy, isSupported } = useClipboard({ legacy: true })
-
-const fontLabels = ['小', '中', '大'] as const
-const fontSizeLabel = computed(() => fontLabels[props.lyricScale] ?? '中')
 
 const neteaseUrl = computed(() => {
 	const id = currentSong.value?.id
@@ -39,32 +31,30 @@ function toggleSetting(key: keyof MusicSettings) {
 }
 
 function toggleHdr() {
-	if (!props.hdrSupported) {
+	if (!hdrSupported.value) {
 		toast.show('当前屏幕不支持 HDR 亮屏效果', { icon: 'tabler:sun-off' })
 		return
 	}
 	toggleSetting('hdr')
 }
 
-async function copyLyrics() {
-	const text = lrcLines.value
-		.map(line => line.trans ? `${line.text}\n${line.trans}` : line.text)
-		.join('\n')
-	if (!text.trim()) {
-		toast.show('这首歌还没有歌词，纯音乐也动人', { icon: 'tabler:music' })
-		return
-	}
-	if (!isSupported.value) {
-		toast.show('当前浏览器不支持复制歌词')
-		return
-	}
-	await copy(text)
-	toast.show('歌词已复制到剪贴板', { icon: 'tabler:copy' })
+function onShare() {
+	emit('close')
+	emit('share')
 }
 </script>
 
 <template>
 <div class="tools-panel" role="dialog" aria-label="播放器工具">
+	<header class="tools-head">
+		<p class="tools-title">
+			播放器工具
+		</p>
+		<button type="button" class="tools-close" aria-label="关闭工具面板" @click="emit('close')">
+			<Icon name="tabler:x" />
+		</button>
+	</header>
+
 	<div class="tools-grid">
 		<button
 			type="button"
@@ -104,19 +94,7 @@ async function copyLyrics() {
 			<span class="tile-caption">{{ hdrSupported ? (settings.hdr ? '已开启' : '已关闭') : '不支持' }}</span>
 		</button>
 
-		<button type="button" class="tools-tile" @click="emit('cycleFont')">
-			<Icon name="tabler:letter-case" />
-			<span class="tile-label">歌词字号</span>
-			<span class="tile-caption">{{ fontSizeLabel }}</span>
-		</button>
-
-		<button type="button" class="tools-tile" @click="copyLyrics">
-			<Icon name="tabler:copy" />
-			<span class="tile-label">复制歌词</span>
-			<span class="tile-caption">全文</span>
-		</button>
-
-		<button type="button" class="tools-tile" @click="emit('share')">
+		<button type="button" class="tools-tile" @click="onShare">
 			<Icon name="tabler:link" />
 			<span class="tile-label">分享链接</span>
 			<span class="tile-caption">带进度</span>
@@ -136,7 +114,7 @@ async function copyLyrics() {
 
 <style lang="scss" scoped>
 .tools-panel {
-	width: min(20rem, calc(100vw - 2rem));
+	width: min(19rem, calc(100vw - 2rem));
 	padding: 0.8rem;
 	border: 1px solid rgb(255 255 255 / 12%);
 	border-radius: 1.15rem;
@@ -147,9 +125,46 @@ async function copyLyrics() {
 	backdrop-filter: blur(1.25rem) saturate(1.2);
 }
 
+.tools-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.6rem;
+	padding: 0.1rem 0.15rem 0.55rem;
+}
+
+.tools-title {
+	font-size: 0.72rem;
+	font-weight: 500;
+	letter-spacing: 0.16em;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.tools-close {
+	display: grid;
+	flex-shrink: 0;
+	place-items: center;
+	width: 1.9rem;
+	height: 1.9rem;
+	border-radius: 50%;
+	font-size: 1rem;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+	transition: background-color 0.2s, color 0.2s;
+
+	&:hover {
+		background: rgb(255 255 255 / 9%);
+		color: var(--stage-ink, #F7F8FF);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
+}
+
 .tools-grid {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 0.45rem;
 }
 
@@ -158,7 +173,7 @@ async function copyLyrics() {
 	flex-direction: column;
 	align-items: center;
 	gap: 0.32rem;
-	padding: 0.68rem 0.3rem 0.58rem;
+	padding: 0.72rem 0.3rem 0.62rem;
 	border: 1px solid rgb(255 255 255 / 6%);
 	border-radius: 0.75rem;
 	background: rgb(255 255 255 / 7%);
@@ -270,8 +285,27 @@ async function copyLyrics() {
 }
 
 @media (max-width: $breakpoint-mobile) {
+	.tools-panel {
+		width: min(21rem, calc(100vw - 2.1rem));
+	}
+
 	.tools-tip {
 		display: none;
+	}
+
+	.tools-tile {
+		padding: 0.78rem 0.3rem 0.68rem;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tools-tile {
+		transition: none;
+	}
+
+	.tools-tile:active,
+	.tools-tile:hover {
+		transform: none;
 	}
 }
 </style>

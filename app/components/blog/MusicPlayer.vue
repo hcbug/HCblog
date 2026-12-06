@@ -3,17 +3,11 @@
  * 全局音乐播放器（悬浮胶囊 + 展开面板），只是 useMusicStore() 的一层视图：
  * - 音频元素、歌单、歌词、时间、设置全部由 app/stores/music.ts 持有，
  *   与 /music 沉浸式页面共用同一个 audio，避免两个音源互相打架；
- * - 胶囊：旋转封面 + 卡拉OK歌词条 + 歌曲信息三点 + 播放键，窄屏隐藏歌词、封面外圈显示进度环；
+ * - 胶囊：旋转封面 + 卡拉OK歌词条 + 倒计时点 + 播放键，窄屏隐藏歌词、封面外圈显示进度环；
+ * - 收起左侧栏后胶囊滑到右下角停靠，左右侧栏都收起时强制收起歌词条变成小胶囊；
  * - 面板：交给 MusicPanel 渲染，内部再拆 MusicPlaylist / MusicMoreMenu；
  * - 高频进度直接绑 store.progress（约 4Hz），由 CSS 过渡补平；逐字填充交给 CSS 动画，不逐帧改 DOM。
  */
-
-/** 播放器展开面板里可循环切换的字号档位 */
-const FONT_SCALES = [
-	{ label: '标准', scale: 1 },
-	{ label: '大', scale: 1.1 },
-	{ label: '特大', scale: 1.22 },
-]
 
 /** 移动端封面环形进度周长（r=18） */
 const RING_CIRCUMFERENCE = 2 * Math.PI * 18
@@ -21,7 +15,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 18
 const route = useRoute()
 const colorMode = useColorMode()
 const musicStore = useMusicStore()
-const { show: showToast } = useToast()
+const layoutStore = useLayoutStore()
+const { sidebarCollapsed, asideCollapsed } = storeToRefs(layoutStore)
 
 const {
 	currentSong,
@@ -46,11 +41,39 @@ const hdrStyle = computed(() => {
 const expanded = ref(false)
 const moreOpen = ref(false)
 const playlistOpen = ref(false)
-const fontIndex = ref(0)
 
 const isMusicPage = computed(() => route.path === '/music')
-const fontScale = computed(() => FONT_SCALES[fontIndex.value]?.scale ?? 1)
-const fontLabel = computed(() => FONT_SCALES[fontIndex.value]?.label ?? '标准')
+
+// ---------- 停靠：左栏收起时滑到右下角 ----------
+
+/** 胶囊实时宽度：停靠位置 = 视口宽 - 胶囊宽 - 右侧留白，交给 CSS 变量参与 left 过渡 */
+const capsuleWidth = ref(0)
+/** 首帧恢复折叠状态时先不播放滑动动画，避免刷新页面时胶囊横穿屏幕 */
+const dockReady = ref(false)
+
+/** 左栏收起后，胶囊停靠到右侧栏底部；面板锚点同步翻到右下 */
+const docked = computed(() => sidebarCollapsed.value && capsuleWidth.value > 0)
+/** 左右栏都收起时强制隐藏歌词条，只留小胶囊（不受设置开关影响） */
+const stripForcedHidden = computed(() => sidebarCollapsed.value && asideCollapsed.value)
+const stripVisible = computed(() => settings.value.capsuleLyric && !stripForcedHidden.value)
+
+// 停靠右侧栏时给 aside 底部留出位置，避免胶囊盖住侧栏最后一个 widget
+watchEffect(() => {
+	if (typeof document === 'undefined')
+		return
+	document.documentElement.classList.toggle('music-docked', docked.value && dockReady.value)
+})
+
+/** 面板定位/缩放锚点随停靠方向翻转 */
+const rootStyle = computed(() => ({
+	...hdrStyle.value,
+	'--capsule-w': `${capsuleWidth.value}px`,
+	'--panel-origin': docked.value ? 'bottom right' : 'bottom left',
+	'--panel-inset-start': docked.value ? 'auto' : '0',
+	'--panel-inset-end': docked.value ? '0' : 'auto',
+	// 停靠到右侧栏上方时压暗纱罩，避免侧栏文字从面板里透出来
+	'--panel-veil': docked.value ? 'var(--c-bg-a80)' : 'var(--c-bg-a50)',
+}))
 
 // ---------- 胶囊状态 ----------
 
@@ -81,10 +104,6 @@ const stripHint = computed(() => {
 
 // ---------- 面板开关 ----------
 
-function openPanel() {
-	expanded.value = true
-}
-
 function closePanel() {
 	expanded.value = false
 	moreOpen.value = false
@@ -94,7 +113,7 @@ function togglePanel() {
 	if (expanded.value)
 		closePanel()
 	else
-		openPanel()
+		expanded.value = true
 }
 
 function toggleMore() {
@@ -109,15 +128,11 @@ function togglePlaylist() {
 	playlistOpen.value = !playlistOpen.value
 }
 
-function cycleFont() {
-	fontIndex.value = (fontIndex.value + 1) % FONT_SCALES.length
-	showToast(`歌词字号：${fontLabel.value}`, { icon: 'tabler:letter-case' })
-}
-
 // ---------- 胶囊歌词条：横向滚动跟随当前字 ----------
 
 let prevStripLine = -1
-let resizeObserver: ResizeObserver | undefined
+let stripObserver: ResizeObserver | undefined
+let capsuleObserver: ResizeObserver | undefined
 
 function applyTransScroll(box: HTMLElement) {
 	const transEl = stripTrans.value
@@ -179,14 +194,26 @@ watch([() => musicStore.lrcIndex, () => musicStore.wordIndex], ([lineIndex, word
 }, { flush: 'post' })
 
 watch(stripBox, (box) => {
-	resizeObserver?.disconnect()
+	stripObserver?.disconnect()
 	if (!box)
 		return
-	resizeObserver = new ResizeObserver(() => {
+	stripObserver = new ResizeObserver(() => {
 		prevStripLine = -1
 		applyStripScroll(musicStore.wordIndex)
 	})
-	resizeObserver.observe(box)
+	stripObserver.observe(box)
+}, { flush: 'post' })
+
+// 胶囊宽度变化（歌词条显隐、切歌换字宽）时同步停靠偏移
+watch(rootEl, (el) => {
+	capsuleObserver?.disconnect()
+	if (!el)
+		return
+	capsuleObserver = new ResizeObserver(([entry]) => {
+		if (entry)
+			capsuleWidth.value = Math.round(entry.contentRect.width)
+	})
+	capsuleObserver.observe(el)
 }, { flush: 'post' })
 
 // ---------- 全局交互：ESC / 点击外部 ----------
@@ -219,10 +246,16 @@ onMounted(() => {
 		void musicStore.init()
 	document.addEventListener('keydown', onKeydown)
 	document.addEventListener('pointerdown', onPointerDown)
+	// 等折叠状态与胶囊宽度都量好后再开启停靠过渡，避免刷新时胶囊横穿屏幕
+	requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+		dockReady.value = true
+	})))
 })
 
 onBeforeUnmount(() => {
-	resizeObserver?.disconnect()
+	document.documentElement.classList.remove('music-docked')
+	stripObserver?.disconnect()
+	capsuleObserver?.disconnect()
 	document.removeEventListener('keydown', onKeydown)
 	document.removeEventListener('pointerdown', onPointerDown)
 })
@@ -240,24 +273,33 @@ watch(() => route.fullPath, () => closePanel())
 </script>
 
 <template>
-<div v-if="!isMusicPage" ref="root" class="music-player" :class="{ expanded, 'hdr-on': hdrActive }" :style="hdrStyle">
+<div
+	v-if="!isMusicPage"
+	ref="root"
+	class="music-player"
+	:class="{
+		expanded,
+		docked,
+		'dock-ready': dockReady,
+		'hdr-on': hdrActive,
+		'lyric-hidden': !stripVisible,
+	}"
+	:style="rootStyle"
+>
 	<!-- 展开面板 -->
 	<Transition name="panel">
 		<BlogMusicPanel
 			v-if="expanded"
 			:more-open="moreOpen"
 			:playlist-open="playlistOpen"
-			:font-scale="fontScale"
-			:font-label="fontLabel"
 			@close="closePanel"
 			@toggle-more="toggleMore"
 			@close-more="closeMore"
 			@toggle-playlist="togglePlaylist"
-			@cycle-font="cycleFont"
 		/>
 	</Transition>
 
-	<!-- 胶囊：封面 | 歌词条 | 歌曲信息三点 | 播放键 + 底部细进度线 -->
+	<!-- 胶囊：封面 | 歌词条 | 倒计时点 | 播放键 + 底部细进度线 -->
 	<div class="capsule-area">
 		<div class="capsule">
 			<div class="capsule-art" :style="capsuleArtStyle" aria-hidden="true" />
@@ -288,8 +330,14 @@ watch(() => route.fullPath, () => closePanel())
 				</svg>
 			</button>
 
-			<!-- 卡拉OK歌词条：逐字填充 + 横向滚动跟随，点击展开面板 -->
-			<button class="capsule-lyric" aria-label="展开音乐面板查看歌词" @click="openPanel">
+			<!-- 卡拉OK歌词条：逐字填充 + 横向滚动跟随，点击同样切换面板 -->
+			<button
+				class="capsule-lyric"
+				:aria-label="expanded ? '收起音乐面板' : '展开音乐面板查看歌词'"
+				:aria-expanded="expanded"
+				:tabindex="stripVisible ? 0 : -1"
+				@click="togglePanel"
+			>
 				<span v-if="currentLine" ref="strip-box" class="strip-box">
 					<span ref="strip-line" class="strip-line">
 						<template v-if="currentLine.words.length">
@@ -298,7 +346,6 @@ watch(() => route.fullPath, () => closePanel())
 								:key="wordIndex"
 								class="strip-word"
 								:class="{ sung: wordIndex < musicStore.wordIndex, current: wordIndex === musicStore.wordIndex }"
-								:data-text="word.text"
 								:style="{ '--word-dur': `${Math.max(0.12, word.dur)}s` }"
 							>{{ word.text }}</span>
 						</template>
@@ -309,13 +356,7 @@ watch(() => route.fullPath, () => closePanel())
 				<span v-else class="strip-empty">{{ stripHint }}</span>
 			</button>
 
-			<BlogMusicInfoDots
-				class="capsule-dots"
-				:name="currentSong?.name"
-				:artist="currentSong?.artist"
-				:playing="playing"
-				align="end"
-			/>
+			<BlogMusicCountdownDots class="capsule-dots" />
 
 			<button class="capsule-play" :aria-label="playing ? '暂停' : '播放'" @click="musicStore.togglePlay()">
 				<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
@@ -333,6 +374,8 @@ watch(() => route.fullPath, () => closePanel())
 .music-player {
 	--panel-width: 21rem;
 	--capsule-size: 2.5rem;
+	--dock-right: calc(min(1rem, 5%) + 0.5rem);
+	--dock-lift: calc(min(2rem, 5%) + 3.5rem);
 
 	position: fixed;
 	inset-inline-start: min(1rem, 5%);
@@ -340,20 +383,46 @@ watch(() => route.fullPath, () => closePanel())
 	// 抬高一截，避免盖住左侧栏底部的主题切换组件
 	bottom: calc(min(2rem, 5%) + 5.5rem);
 	z-index: 90; // 低于弹窗层，避免盖住侧栏遮罩
+
+	// 首屏恢复折叠状态后再开启过渡，避免胶囊横穿屏幕
+	&.dock-ready {
+		transition:
+			inset-inline-start 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+			bottom 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	// 左栏收起：胶囊停靠到右下角（让开右下角的 BlogPanel）
+	&.docked {
+		inset-inline-start: calc(100vw - var(--capsule-w, 20rem) - var(--dock-right));
+		bottom: var(--dock-lift);
+
+		// 停靠到右侧栏上方时需要盖住 sticky 侧栏，否则面板会被侧栏内容穿透
+		z-index: calc(var(--z-index-popover) + 1);
+	}
 }
 
-/* ---------- 展开面板的进出动画 ---------- */
+/* ---------- 展开面板的进出动画：像从胶囊里长出来，收起时被吸回去 ---------- */
 
-.panel-enter-active,
+.panel-enter-active {
+	transition:
+		opacity 0.26s ease,
+		transform 0.42s cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
 .panel-leave-active {
-	transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+	transition:
+		opacity 0.18s ease-in,
+		transform 0.22s cubic-bezier(0.5, 0, 0.75, 0.5);
 }
 
-.panel-enter-from,
+.panel-enter-from {
+	opacity: 0;
+	transform: translateY(1.5rem) scale(0.24);
+}
+
 .panel-leave-to {
 	opacity: 0;
-	transform: translateY(0.75rem) scale(0.97);
-	transform-origin: bottom left;
+	transform: translateY(0.9rem) scale(0.55);
 }
 
 /* ---------- 胶囊 ---------- */
@@ -480,7 +549,7 @@ watch(() => route.fullPath, () => closePanel())
 	font-size: 1.1em;
 }
 
-// 歌词条：宽度固定，内部横向滚动跟随当前字
+// 歌词条：宽度固定，内部横向滚动跟随当前字；关闭时宽度/透明度一起收起
 .capsule-lyric {
 	display: block;
 	position: relative;
@@ -492,7 +561,11 @@ watch(() => route.fullPath, () => closePanel())
 	font: inherit;
 	text-align: start;
 	color: var(--c-text-2);
-	transition: background-color 0.2s;
+	transition:
+		width 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+		padding 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 0.24s ease,
+		background-color 0.2s;
 	cursor: pointer;
 
 	&:hover {
@@ -505,6 +578,14 @@ watch(() => route.fullPath, () => closePanel())
 	}
 }
 
+// 收起歌词条（设置关闭 / 左右栏都收起）：胶囊缩成「封面 + 倒计时 + 播放键」
+.music-player.lyric-hidden .capsule-lyric {
+	opacity: 0;
+	width: 0;
+	padding-inline: 0;
+	pointer-events: none;
+}
+
 .strip-box {
 	display: block;
 	overflow: hidden;
@@ -512,6 +593,8 @@ watch(() => route.fullPath, () => closePanel())
 }
 
 .strip-line {
+	--strip-base: var(--c-text-1);
+
 	display: block;
 	position: relative;
 	width: max-content;
@@ -523,7 +606,6 @@ watch(() => route.fullPath, () => closePanel())
 	transition: transform 0.45s cubic-bezier(0.33, 1, 0.68, 1);
 
 	.strip-word {
-		position: relative;
 		transition: color 0.2s;
 	}
 
@@ -532,32 +614,28 @@ watch(() => route.fullPath, () => closePanel())
 		color: var(--c-primary);
 	}
 
-	// 正在唱的字：伪元素按字的时值动画填充（与 MusicLyrics 一致），避免逐帧改 DOM
+	// 正在唱的字：双层背景「主色填充 + 基础色」逐字推进；字形就是蒙版，
+	// HDR 填充层与文字严格对齐（不会像伪元素那样偏移）
 	.strip-word.current {
-		color: var(--c-text-1);
-
-		&::after {
-			content: attr(data-text);
-			position: absolute;
-			overflow: hidden;
-			inset: 0;
-			clip-path: inset(0 100% 0 0);
-			white-space: pre;
-			color: var(--c-primary);
-			animation: music-word-fill var(--word-dur, 0.3s) linear forwards;
-			pointer-events: none;
-		}
+		/* stylelint-disable-next-line property-no-vendor-prefix */
+		-webkit-background-clip: text;
+		background-clip: text;
+		background-image:
+			linear-gradient(var(--c-primary), var(--c-primary)),
+			linear-gradient(var(--strip-base), var(--strip-base));
+		background-repeat: no-repeat;
+		background-size: 0% 100%, 100% 100%;
+		color: transparent;
+		animation: strip-word-fill var(--word-dur, 0.3s) linear forwards;
+		-webkit-text-fill-color: transparent;
 	}
 }
 
 // HDR 歌词：正在唱的字用亮光图片填充（只在 HDR 屏幕生效）
-.music-player.hdr-on .strip-word.current::after {
-	/* stylelint-disable-next-line property-no-vendor-prefix */
-	-webkit-background-clip: text;
-	background-clip: text;
-	background-image: var(--strip-hdr);
-	color: transparent;
-	-webkit-text-fill-color: transparent;
+.music-player.hdr-on .strip-word.current {
+	background-image:
+		var(--strip-hdr),
+		linear-gradient(var(--strip-base), var(--strip-base));
 }
 
 .strip-trans {
@@ -617,13 +695,13 @@ watch(() => route.fullPath, () => closePanel())
 	}
 }
 
-@keyframes music-word-fill {
+@keyframes strip-word-fill {
 	from {
-		clip-path: inset(0 100% 0 0);
+		background-size: 0% 100%, 100% 100%;
 	}
 
 	to {
-		clip-path: inset(0 0 0 0);
+		background-size: 100% 100%, 100% 100%;
 	}
 }
 
@@ -638,9 +716,25 @@ watch(() => route.fullPath, () => closePanel())
 		animation: none;
 	}
 
+	.music-player.dock-ready {
+		transition: none;
+	}
+
 	.panel-enter-active,
-	.panel-leave-active,
+	.panel-leave-active {
+		transition: opacity 0.2s;
+	}
+
+	.panel-enter-from,
+	.panel-leave-to {
+		transform: none;
+	}
+
 	.capsule-progress-fill {
+		transition: opacity 0.2s;
+	}
+
+	.capsule-lyric {
 		transition: opacity 0.2s;
 	}
 
@@ -649,8 +743,8 @@ watch(() => route.fullPath, () => closePanel())
 		transition: none;
 	}
 
-	.strip-word.current::after {
-		clip-path: inset(0 0 0 0);
+	.strip-word.current {
+		background-size: 100% 100%, 100% 100%;
 		animation: none;
 	}
 }
@@ -660,7 +754,7 @@ watch(() => route.fullPath, () => closePanel())
 		--panel-width: 20rem;
 	}
 
-	// 平板及以下：隐藏歌词条，胶囊只保留封面 + 歌曲信息 + 播放键
+	// 平板及以下：隐藏歌词条，胶囊只保留封面 + 倒计时 + 播放键
 	.capsule-lyric {
 		display: none;
 	}

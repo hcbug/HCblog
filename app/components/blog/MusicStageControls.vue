@@ -1,40 +1,38 @@
 <script setup lang="ts">
 /**
- * 播放页底部控制条：进度拖拽 + 传输键 + 音量 + 快捷工具。
- * 桌面端控制簇与上方封面列对齐（参考图五），移动端整条铺满（参考图六）。
+ * 播放页底部控制条：进度拖拽 + 传输键 + 音量。
+ * 自动播放被浏览器拦截时，播放键自带脉冲光环与「点按开始播放」提示，点一下即开始；
+ * 音频元信息没拿到（duration === 0）时，点按播放键会就地重新载入当前歌曲。
+ * 工具入口不在这里：由页面顶栏右侧的「工具」按钮打开。
  */
 import { formatMusicTime } from '~/stores/music'
 
 const props = withDefaults(defineProps<{
-	/** 歌词字号档位 0/1/2 */
-	lyricScale?: number
-	/** 当前屏幕是否支持 HDR 亮屏 */
-	hdrSupported?: boolean
+	/** 自动播放被拦截：播放键脉冲提示「点按开始播放」 */
+	needsGesture?: boolean
+	/** 音频元信息加载失败（duration === 0）：点播放键重试 */
+	audioFailed?: boolean
 	/** 封面栏被收起时，控制簇居中放宽 */
 	coverHidden?: boolean
 }>(), {
-	lyricScale: 1,
-	hdrSupported: false,
+	needsGesture: false,
+	audioFailed: false,
 	coverHidden: false,
 })
 
 const emit = defineEmits<{
 	openPlaylist: []
-	cycleFont: []
-	share: []
 }>()
 
 const store = useMusicStore()
-const { playing, currentSec, duration, mode, volume, muted, settings } = storeToRefs(store)
+const { playing, currentSec, duration, mode, volume, muted } = storeToRefs(store)
+const toast = useToast()
 
 const trackEl = useTemplateRef<HTMLDivElement>('track')
-const toolsAnchor = useTemplateRef<HTMLDivElement>('tools-anchor')
 
-const toolsOpen = ref(false)
+const retrying = ref(false)
 const dragging = ref(false)
 const previewRatio = ref<number | null>(null)
-
-const fontLabels = ['小', '中', '大'] as const
 
 const MODE_META = {
 	list: { icon: 'tabler:repeat', label: '列表循环' },
@@ -44,7 +42,23 @@ const MODE_META = {
 
 const modeMeta = computed(() => MODE_META[mode.value] ?? MODE_META.list)
 const modeTitle = computed(() => `播放模式：${modeMeta.value.label}`)
-const fontTitle = computed(() => `歌词字号：${fontLabels[props.lyricScale] ?? '中'}`)
+
+/** 是否该把「点按开始播放」作为播放键的补充说明 */
+const showGestureHint = computed(() => props.needsGesture && !playing.value)
+const showAudioHint = computed(() => props.audioFailed && !playing.value)
+const playDescription = computed(() => {
+	if (showAudioHint.value)
+		return 'stage-audio-note'
+	if (showGestureHint.value)
+		return 'stage-gesture-hint'
+	return undefined
+})
+const playTitle = computed(() => showGestureHint.value ? '点按开始播放' : playing.value ? '暂停' : '播放')
+const playIcon = computed(() => {
+	if (retrying.value)
+		return 'tabler:loader-2'
+	return playing.value ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'
+})
 
 const ratio = computed(() => {
 	if (previewRatio.value !== null)
@@ -62,12 +76,43 @@ const currentLabel = computed(() => formatMusicTime(previewSec.value))
 const durationLabel = computed(() => formatMusicTime(duration.value))
 
 const volumeValue = computed(() => muted.value ? 0 : volume.value)
-const volumePercent = computed(() => `${Math.round(volumeValue.value * 100)}%`)
+const volumePercent = computed(() => `${(volumeValue.value * 100).toFixed(2)}%`)
+// Tabler：volume 两条弧（响）、volume-2 一条弧（轻）、volume-off 静音
 const volumeIcon = computed(() => {
 	if (volumeValue.value <= 0.001)
 		return 'tabler:volume-off'
-	return volumeValue.value < 0.5 ? 'tabler:volume' : 'tabler:volume-2'
+	return volumeValue.value <= 0.5 ? 'tabler:volume-2' : 'tabler:volume'
 })
+const volumeTitle = computed(() => {
+	if (volumeValue.value <= 0.001)
+		return '取消静音'
+	return muted.value ? '取消静音' : '静音'
+})
+
+// ---------- 播放键：被拦截就提示，元信息缺失就重载 ----------
+
+async function onPlayClick() {
+	if (retrying.value)
+		return
+	if (playing.value) {
+		store.pause()
+		return
+	}
+	const song = store.currentSong
+	if (!song)
+		return
+	// 直链失效时连 duration 都拿不到：点一下就地重新载入，而不是静静地失败
+	if (store.duration <= 0) {
+		retrying.value = true
+		const resume = store.currentSec > 1 ? store.currentSec : 0
+		const ok = await store.playSongById(song.id, resume)
+		retrying.value = false
+		if (!ok)
+			toast.show('音频加载失败，检查网络后再试', { icon: 'tabler:alert-triangle' })
+		return
+	}
+	store.play()
+}
 
 // ---------- 进度条：拖动预览 + 松手落点 ----------
 
@@ -137,20 +182,8 @@ function onVolumeInput(e: Event) {
 }
 
 function openPlaylist() {
-	toolsOpen.value = false
 	emit('openPlaylist')
 }
-
-onClickOutside(toolsAnchor, () => {
-	toolsOpen.value = false
-})
-
-useEventListener('keydown', (e) => {
-	if (e.key === 'Escape' && toolsOpen.value) {
-		e.stopPropagation()
-		toolsOpen.value = false
-	}
-})
 </script>
 
 <template>
@@ -193,9 +226,27 @@ useEventListener('keydown', (e) => {
 					<button type="button" class="transport-btn" title="上一首" aria-label="上一首" @click="store.step(-1)">
 						<Icon name="tabler:player-skip-back-filled" />
 					</button>
-					<button type="button" class="transport-btn play-btn" :aria-label="playing ? '暂停' : '播放'" @click="store.togglePlay()">
-						<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
-					</button>
+					<div class="play-wrap">
+						<button
+							type="button"
+							class="transport-btn play-btn"
+							:class="{ 'needs-gesture': showGestureHint, 'is-retrying': retrying }"
+							:title="playTitle"
+							:aria-label="playing ? '暂停' : '播放'"
+							:aria-describedby="playDescription"
+							@click="onPlayClick"
+						>
+							<Icon :name="playIcon" />
+						</button>
+						<p v-if="showAudioHint" id="stage-audio-note" class="play-hint is-warning" role="status">
+							<Icon class="hint-icon" name="tabler:alert-triangle" />
+							<span>音频没准备好 · 点按重试</span>
+						</p>
+						<p v-else-if="showGestureHint" id="stage-gesture-hint" class="play-hint" role="status">
+							<span class="hint-dot" aria-hidden="true" />
+							<span>点按开始播放</span>
+						</p>
+					</div>
 					<button type="button" class="transport-btn" title="下一首" aria-label="下一首" @click="store.stepNext()">
 						<Icon name="tabler:player-skip-forward-filled" />
 					</button>
@@ -212,8 +263,8 @@ useEventListener('keydown', (e) => {
 				<button
 					type="button"
 					class="ghost-btn"
-					:title="muted ? '取消静音' : '静音'"
-					:aria-label="muted ? '取消静音' : '静音'"
+					:title="volumeTitle"
+					:aria-label="volumeTitle"
 					@click="store.toggleMute()"
 				>
 					<Icon :name="volumeIcon" />
@@ -229,67 +280,6 @@ useEventListener('keydown', (e) => {
 					aria-label="音量"
 					@input="onVolumeInput"
 				>
-			</div>
-
-			<div class="quick-tools">
-				<button
-					type="button"
-					class="ghost-btn"
-					:class="{ active: settings.translate }"
-					:aria-pressed="settings.translate"
-					title="翻译歌词"
-					aria-label="翻译歌词"
-					@click="store.setSetting('translate', !settings.translate)"
-				>
-					<Icon name="tabler:language" />
-				</button>
-				<button
-					type="button"
-					class="ghost-btn"
-					:class="{ active: settings.effects }"
-					:aria-pressed="settings.effects"
-					title="歌词情绪特效"
-					aria-label="歌词情绪特效"
-					@click="store.setSetting('effects', !settings.effects)"
-				>
-					<Icon name="tabler:sparkles" />
-				</button>
-				<button
-					type="button"
-					class="ghost-btn"
-					:title="fontTitle"
-					:aria-label="fontTitle"
-					@click="emit('cycleFont')"
-				>
-					<Icon name="tabler:letter-case" />
-				</button>
-
-				<div ref="tools-anchor" class="tools-anchor">
-					<button
-						type="button"
-						class="ghost-btn more-btn"
-						:class="{ active: toolsOpen }"
-						aria-haspopup="dialog"
-						:aria-expanded="toolsOpen"
-						title="更多工具"
-						aria-label="更多工具"
-						@click="toolsOpen = !toolsOpen"
-					>
-						<Icon name="tabler:dots" />
-					</button>
-
-					<Transition name="tools-pop">
-						<div v-if="toolsOpen" class="tools-pop-wrap">
-							<BlogMusicStageTools
-								:hdr-supported="hdrSupported"
-								:lyric-scale="lyricScale"
-								@close="toolsOpen = false"
-								@cycle-font="emit('cycleFont')"
-								@share="emit('share')"
-							/>
-						</div>
-					</Transition>
-				</div>
 			</div>
 		</div>
 	</div>
@@ -311,7 +301,7 @@ useEventListener('keydown', (e) => {
 
 .controls-main {
 	display: grid;
-	grid-template-columns: var(--stage-cover-col, clamp(19rem, 29vw, 30rem)) minmax(0, 1fr);
+	grid-template-columns: var(--stage-cover-col, clamp(17.5rem, 27vw, 25rem)) minmax(0, 1fr);
 	gap: var(--stage-gap, clamp(2rem, 5vw, 5rem));
 }
 
@@ -373,7 +363,7 @@ useEventListener('keydown', (e) => {
 }
 
 .progress-fill {
-	box-shadow: 0 0 0.6rem rgb(168 192 255 / 35%);
+	box-shadow: 0 0 0.6rem rgb(168 192 255 / 40%);
 	background: linear-gradient(90deg, #E6ECFF, #A8C0FF);
 	transform-origin: left center;
 	transition: transform 0.2s linear;
@@ -386,7 +376,7 @@ useEventListener('keydown', (e) => {
 	width: 0.8rem;
 	height: 0.8rem;
 	border-radius: 50%;
-	box-shadow: 0 0 0 0.24rem rgb(255 255 255 / 16%), 0 0.2rem 0.5rem rgb(0 0 0 / 40%);
+	box-shadow: 0 0 0 0.24rem rgb(168 192 255 / 22%), 0 0.2rem 0.5rem rgb(0 0 0 / 40%);
 	background: #FFF;
 	transform: translate(-50%, -50%) scale(0.7);
 	transition: opacity 0.2s, transform 0.2s;
@@ -445,6 +435,7 @@ useEventListener('keydown', (e) => {
 }
 
 .play-btn {
+	position: relative;
 	width: 3.9rem;
 	height: 3.9rem;
 	box-shadow:
@@ -468,31 +459,50 @@ useEventListener('keydown', (e) => {
 		outline: 2px solid var(--stage-accent, #A8C0FF);
 		outline-offset: 3px;
 	}
+
+	// 自动播放被拦截：一圈向外扩散的光环，把「点这里」这件事交给播放键自己
+	&.needs-gesture {
+		box-shadow:
+			0 0 0 1px rgb(168 192 255 / 55%),
+			0 0.9rem 2.2rem rgb(0 0 0 / 38%),
+			0 0 2.2rem rgb(168 192 255 / 38%);
+
+		&::after {
+			content: "";
+			position: absolute;
+			inset: -0.42rem;
+			border: 1px solid rgb(168 192 255 / 62%);
+			border-radius: 50%;
+			animation: play-halo 2.2s ease-out infinite;
+			pointer-events: none;
+		}
+	}
+
+	&.is-retrying {
+		cursor: progress;
+
+		.iconify {
+			animation: play-spin 0.9s linear infinite;
+		}
+	}
 }
 
-// ---------- 工具行 ----------
+// ---------- 工具行（左侧音量 + 右侧轻提示） ----------
 
 .utility {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 1rem;
+	gap: 0.8rem;
+	min-height: 2.2rem;
 	margin-top: 0.55rem;
 }
 
-.volume-group,
-.quick-tools {
+.volume-group {
 	display: flex;
 	align-items: center;
-}
-
-.volume-group {
 	gap: 0.15rem;
 	min-width: 0;
-}
-
-.quick-tools {
-	gap: 0.2rem;
 }
 
 .ghost-btn {
@@ -519,17 +529,9 @@ useEventListener('keydown', (e) => {
 		outline: 2px solid var(--stage-accent, #A8C0FF);
 		outline-offset: 2px;
 	}
-
-	&.active {
-		background: rgb(168 192 255 / 14%);
-		color: var(--stage-accent, #A8C0FF);
-	}
 }
 
-.more-btn {
-	border: 1px solid rgb(255 255 255 / 22%);
-}
-
+// 音量比例用蓝色填充整条轨道，而不是只靠一颗小圆点
 .volume-slider {
 	width: clamp(4rem, 7vw, 6rem);
 	height: 1.4rem;
@@ -538,13 +540,15 @@ useEventListener('keydown', (e) => {
 	cursor: pointer;
 
 	&::-webkit-slider-runnable-track {
-		height: 0.25rem;
+		height: 0.28rem;
 		border-radius: 1rem;
+		box-shadow: 0 0 0.45rem rgb(168 192 255 / 25%);
 		background:
 			linear-gradient(
 				to right,
-				var(--stage-ink, #F7F8FF) var(--volume-p, 60%),
-				rgb(255 255 255 / 22%) var(--volume-p, 60%)
+				#E6ECFF 0%,
+				var(--stage-accent, #A8C0FF) var(--volume-p, 60%),
+				rgb(255 255 255 / 20%) var(--volume-p, 60%)
 			);
 	}
 
@@ -552,10 +556,10 @@ useEventListener('keydown', (e) => {
 		opacity: 0;
 		width: 0.7rem;
 		height: 0.7rem;
-		margin-top: -0.225rem;
+		margin-top: -0.21rem;
 		border: none;
 		border-radius: 50%;
-		background: var(--stage-ink, #F7F8FF);
+		background: #FFF;
 		transition: opacity 0.2s;
 		appearance: none;
 	}
@@ -566,15 +570,15 @@ useEventListener('keydown', (e) => {
 	}
 
 	&::-moz-range-track {
-		height: 0.25rem;
+		height: 0.28rem;
 		border-radius: 1rem;
-		background: rgb(255 255 255 / 22%);
+		background: rgb(255 255 255 / 20%);
 	}
 
 	&::-moz-range-progress {
-		height: 0.25rem;
+		height: 0.28rem;
 		border-radius: 1rem;
-		background: var(--stage-ink, #F7F8FF);
+		background: linear-gradient(90deg, #E6ECFF, var(--stage-accent, #A8C0FF));
 	}
 
 	&::-moz-range-thumb {
@@ -582,7 +586,7 @@ useEventListener('keydown', (e) => {
 		height: 0.7rem;
 		border: none;
 		border-radius: 50%;
-		background: var(--stage-ink, #F7F8FF);
+		background: #FFF;
 	}
 
 	&:focus-visible {
@@ -592,30 +596,83 @@ useEventListener('keydown', (e) => {
 	}
 }
 
-// ---------- 更多工具浮层 ----------
-
-.tools-anchor {
-	display: inline-flex;
+.play-wrap {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
 	position: relative;
 }
 
-.tools-pop-wrap {
+.play-hint {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
 	position: absolute;
-	inset-block-end: calc(100% + 0.7rem);
-	inset-inline-end: 0;
-	z-index: 12;
+	inset-block-start: calc(100% + 0.55rem);
+	inset-inline-start: 50%;
+	padding: 0.24em 0.72em;
+	border: 1px solid rgb(168 192 255 / 26%);
+	border-radius: 2em;
+	box-shadow: 0 0.5rem 1.4rem rgb(3 5 14 / 46%);
+	background: rgb(12 16 30 / 92%);
+	font-size: 0.68rem;
+	letter-spacing: 0.05em;
+	white-space: nowrap;
+	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
+	transform: translateX(-50%);
+	pointer-events: none;
+	z-index: 4;
+
+	&.is-warning {
+		border-color: rgb(243 198 143 / 28%);
+		color: #F3C68F;
+
+		.hint-icon {
+			font-size: 0.88rem;
+		}
+	}
 }
 
-.tools-pop-enter-active,
-.tools-pop-leave-active {
-	transform-origin: bottom right;
-	transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+.hint-dot {
+	width: 0.4rem;
+	height: 0.4rem;
+	border-radius: 50%;
+	box-shadow: 0 0 0.6rem rgb(168 192 255 / 85%);
+	background: var(--stage-accent, #A8C0FF);
+	animation: hint-breathe 1.8s ease-in-out infinite;
 }
 
-.tools-pop-enter-from,
-.tools-pop-leave-to {
-	opacity: 0;
-	transform: translateY(0.5rem) scale(0.96);
+@keyframes play-halo {
+	0% {
+		opacity: 0.75;
+		transform: scale(0.92);
+	}
+
+	70%,
+	100% {
+		opacity: 0;
+		transform: scale(1.28);
+	}
+}
+
+@keyframes play-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes hint-breathe {
+	0%,
+	100% {
+		opacity: 0.55;
+		transform: scale(0.85);
+	}
+
+	50% {
+		opacity: 1;
+		transform: scale(1);
+	}
 }
 
 @media (max-width: $breakpoint-mobile) {
@@ -639,7 +696,7 @@ useEventListener('keydown', (e) => {
 	}
 
 	.progress-track {
-		height: 1.45rem;
+		height: 2.15rem;
 	}
 
 	.progress-rail,
@@ -666,20 +723,31 @@ useEventListener('keydown', (e) => {
 	}
 
 	.utility {
-		margin-top: 0.35rem;
+		gap: 0.6rem;
+		min-height: 2.5rem;
+		margin-top: 0.3rem;
 	}
 
 	.ghost-btn {
-		width: 2.1rem;
-		height: 2.1rem;
+		width: 2.5rem;
+		height: 2.5rem;
 	}
 
 	.volume-slider {
-		width: 3.6rem;
+		width: 4.2rem;
+		height: 2.5rem;
 	}
 
-	.tools-pop-wrap {
-		inset-inline-end: -0.2rem;
+	.play-hint {
+		font-size: 0.64rem;
+	}
+}
+
+@media (max-width: $breakpoint-phone) {
+	.play-hint span:last-child {
+		overflow: hidden;
+		max-width: 9rem;
+		text-overflow: ellipsis;
 	}
 }
 
@@ -691,14 +759,14 @@ useEventListener('keydown', (e) => {
 		transition: none;
 	}
 
-	.tools-pop-enter-active,
-	.tools-pop-leave-active {
-		transition: opacity 0.15s;
+	.play-btn.needs-gesture::after,
+	.hint-dot,
+	.play-btn.is-retrying .iconify {
+		animation: none;
 	}
 
-	.tools-pop-enter-from,
-	.tools-pop-leave-to {
-		transform: none;
+	.play-btn.needs-gesture::after {
+		opacity: 0.5;
 	}
 }
 </style>

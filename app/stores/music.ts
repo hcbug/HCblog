@@ -6,7 +6,7 @@
  *   避免两个 audio 同时出声、进度互相打架；
  * - 高频更新的内容（歌词行/字索引）走 requestAnimationFrame，只在变化时写响应式；
  *   进度条按 timeupdate（约 4Hz）更新，由 CSS 过渡抹平粒度；
- * - 歌词逐字高亮交给 CSS 动画（按当前字的时值播放 clip-path），不逐帧改 DOM；
+ * - 歌词逐字高亮交给 CSS 动画（按当前字的时值推进 background-size），不逐帧改 DOM；
  * - 分享链接 /music?id=&start= 需要的歌曲元信息通过 /api/meting?type=song 补全。
  */
 
@@ -22,6 +22,14 @@ export interface Song {
 	pic?: string
 }
 
+/** 卡拉OK式前奏/间奏倒计时：3 个点，每过三分之一就灭一个 */
+export interface KaraokeCountdown {
+	active: boolean
+	dots: number
+	remaining: number
+	total: number
+}
+
 export type PlayMode = 'list' | 'single' | 'random'
 export type PlayerStatus = 'idle' | 'loading' | 'ready' | 'error'
 export type LyricStatus = 'idle' | 'loading' | 'ready' | 'empty'
@@ -30,6 +38,8 @@ export interface MusicSettings {
 	hdr: boolean
 	effects: boolean
 	translate: boolean
+	/** 是否在悬浮胶囊里显示歌词条（上一版的「歌词常驻」开关） */
+	capsuleLyric: boolean
 }
 
 const STORAGE_MODE = 'music-player.mode'
@@ -38,7 +48,7 @@ const STORAGE_PROGRESS = 'music-player.progress'
 const STORAGE_SETTINGS = 'music-player.settings'
 /** 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效 */
 const CACHE_TTL = 5 * 60 * 1000
-const DEFAULT_SETTINGS: MusicSettings = { hdr: true, effects: true, translate: true }
+const DEFAULT_SETTINGS: MusicSettings = { hdr: true, effects: true, translate: true, capsuleLyric: true }
 
 export function formatMusicTime(sec: number): string {
 	if (!Number.isFinite(sec) || sec < 0)
@@ -107,6 +117,43 @@ export const useMusicStore = defineStore('music', () => {
 	const currentLine = computed(() => lrcLines.value[lrcIndex.value])
 	const currentEffect = computed(() => effects.value[lrcIndex.value] ?? DEFAULT_EFFECT)
 	const hasSong = computed(() => !!currentSong.value)
+
+	const countdown = computed<KaraokeCountdown>(() => {
+		const inactive = { active: false, dots: 0, remaining: 0, total: 0 }
+		const lines = lrcLines.value
+		if (!playing.value || !lines.length)
+			return inactive
+		const now = currentSec.value
+		const index = lrcIndex.value
+		const next = lines[index + 1]
+		const gapEnd = next?.time ?? Number.POSITIVE_INFINITY
+		if (!Number.isFinite(gapEnd))
+			return inactive
+
+		// 间奏起点 = 上一句唱完的时刻；前奏则从 0 开始
+		let gapStart = 0
+		if (index >= 0) {
+			const line = lines[index]
+			if (!line)
+				return inactive
+			const last = line.words[line.words.length - 1]
+			gapStart = last ? Math.min(last.start + last.dur, gapEnd) : Math.min(line.time + 3.2, gapEnd)
+		}
+		const total = gapEnd - gapStart
+		// 太短的换气口不显示倒计时
+		if (!(total >= 1.4) || now < gapStart || now >= gapEnd)
+			return inactive
+
+		const elapsed = now - gapStart
+		const thirds = Math.min(3, Math.max(1, 3 - Math.floor((elapsed / total) * 3)))
+		return {
+			active: true,
+			dots: thirds,
+			remaining: Math.max(0, gapEnd - now),
+			total,
+		}
+	})
+
 	const playlistLabel = computed(() => songs.value.length ? `${songs.value.length} 首歌曲` : 'Meting · 网易云')
 	const durationLabel = computed(() => formatMusicTime(duration.value))
 	const progressLabel = computed(() => formatMusicTime(currentSec.value))
@@ -261,6 +308,20 @@ export const useMusicStore = defineStore('music', () => {
 		return match?.[1] ?? ''
 	}
 
+	/**
+	 * 封面地址：Meting 的 pic 接口只给 90×90，走站内 /api/pic 换成 CDN 大图。
+	 * 其他来源的图片地址原样保留。
+	 */
+	function resolveCover(raw: unknown): string | undefined {
+		const pic = typeof raw === 'string' ? raw : ''
+		if (!pic)
+			return undefined
+		const match = pic.match(/[?&]id=(\d+)/)
+		if (match && pic.includes('type=pic'))
+			return `/api/pic?id=${match[1]}&size=600`
+		return pic
+	}
+
 	function normalizeSong(input: unknown): Song | null {
 		if (!input || typeof input !== 'object')
 			return null
@@ -273,7 +334,7 @@ export const useMusicStore = defineStore('music', () => {
 			id,
 			name,
 			artist: String(item.artist ?? '').trim() || '未知歌手',
-			pic: typeof item.pic === 'string' && item.pic ? item.pic : undefined,
+			pic: resolveCover(item.pic),
 		}
 	}
 
@@ -685,6 +746,7 @@ export const useMusicStore = defineStore('music', () => {
 		currentSong,
 		currentLine,
 		currentEffect,
+		countdown,
 		hasSong,
 		playlistLabel,
 		durationLabel,

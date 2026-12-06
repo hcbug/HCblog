@@ -24,6 +24,8 @@ withDefaults(defineProps<{
 			class="cover-img"
 			:src="pic"
 			:alt="name ? `${name} 封面` : '歌曲封面'"
+			decoding="async"
+			fetchpriority="high"
 			referrerpolicy="no-referrer"
 		>
 		<div v-else class="cover-fallback" aria-hidden="true">
@@ -43,7 +45,7 @@ withDefaults(defineProps<{
 		<p class="cover-artist">
 			{{ artist || '—' }}
 		</p>
-		<BlogMusicInfoDots class="cover-dots" :name="name" :artist="artist" :playing="playing" />
+		<BlogMusicCountdownDots class="cover-dots" />
 	</figcaption>
 </figure>
 </template>
@@ -62,6 +64,7 @@ withDefaults(defineProps<{
 	position: relative;
 	overflow: hidden;
 	width: 100%;
+	max-width: 100%;
 	aspect-ratio: 1;
 	border-radius: 1.35rem;
 	box-shadow:
@@ -76,7 +79,9 @@ withDefaults(defineProps<{
 	display: block;
 	width: 100%;
 	height: 100%;
+	image-rendering: auto;
 	object-fit: cover;
+	object-position: center;
 }
 
 .cover-fallback {
@@ -166,9 +171,12 @@ withDefaults(defineProps<{
 }
 
 .cover-dots {
-	margin-top: 0.25rem;
-	font-size: 1.02rem;
-	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
+	display: inline-flex;
+	align-items: center;
+	min-height: 1em;
+	margin-top: 0.45rem;
+	font-size: 1.08rem;
+	color: var(--stage-accent, #A8C0FF);
 }
 
 @keyframes cover-breathe {

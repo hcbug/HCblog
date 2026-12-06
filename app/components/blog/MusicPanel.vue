@@ -1,21 +1,17 @@
 <script setup lang="ts">
 /**
- * 播放器展开面板：模糊封面底 + 半透明卡片，歌词预览 / 歌单视图二选一。
+ * 播放器展开面板：模糊封面底 + 半透明卡片，歌词滚动 / 歌单视图二选一。
+ * 歌词直接复用 <BlogMusicLyrics compact>，与沉浸式页面共用弹簧滚动、逐字填充与情绪特效；
  * 所有播放数据都来自 useMusicStore()，这里只负责展示与拖动进度条。
  */
-import type { LrcLine } from '../../utils/lyric'
 import { formatMusicTime } from '../../stores/music'
-import { hdrTextBackground, isHdrDisplay } from '../../utils/hdr'
+import { isHdrDisplay } from '../../utils/hdr'
 
-const props = defineProps<{
+defineProps<{
 	/** 更多控制浮层是否展开 */
 	moreOpen: boolean
 	/** 中间区域是否显示歌单 */
 	playlistOpen: boolean
-	/** 歌词字号倍率（由父组件循环切换） */
-	fontScale: number
-	/** 字号档位名称 */
-	fontLabel: string
 }>()
 
 const emit = defineEmits<{
@@ -23,7 +19,6 @@ const emit = defineEmits<{
 	toggleMore: []
 	closeMore: []
 	togglePlaylist: []
-	cycleFont: []
 }>()
 
 const router = useRouter()
@@ -34,6 +29,7 @@ const {
 	lrcLines,
 	lrcIndex,
 	wordIndex,
+	effects,
 	progress,
 	progressLabel,
 	settings,
@@ -46,16 +42,9 @@ const {
 	mode,
 } = storeToRefs(musicStore)
 
-// HDR 歌词：仅在 HDR 屏幕且用户开启时生效；浅色面板改用蓝色 HDR，避免白字白底
-const colorMode = useColorMode()
+// HDR 歌词：这里只负责检测屏幕能力，逐字填充的 HDR 样式由 <BlogMusicLyrics> 自己处理
 const hdrSupported = ref(false)
 const hdrActive = computed(() => settings.value.hdr && hdrSupported.value)
-const hdrStyle = computed(() => {
-	if (!hdrActive.value)
-		return {}
-	const color = colorMode.value === 'dark' ? '#ffffff' : '#4d8bff'
-	return { '--karaoke-hdr': hdrTextBackground(1015, color) }
-})
 onMounted(() => {
 	hdrSupported.value = isHdrDisplay()
 })
@@ -92,51 +81,8 @@ const emptyHint = computed(() => {
 	return '暂无歌词，纯音乐也动人'
 })
 
-// ---------- 歌词预览（前两行 / 当前行 / 后两行） ----------
-
-interface PreviewLine {
-	index: number
-	line: LrcLine
-	state: 'past' | 'current' | 'future'
-	/** 距离当前行的行数，用来做逐级变暗 */
-	distance: number
-}
-
-const PREVIEW_RADIUS = 2
-
-const previewLines = computed<PreviewLine[]>(() => {
-	const lines = lrcLines.value
-	if (!lines.length)
-		return []
-	const index = lrcIndex.value
-	// 前奏阶段还没有“当前行”，先把要唱的前几行亮出来
-	if (index < 0) {
-		return lines.slice(0, PREVIEW_RADIUS + 1).map((line, lineIndex) => ({
-			index: lineIndex,
-			line,
-			state: 'future' as const,
-			distance: lineIndex,
-		}))
-	}
-	const start = Math.max(0, index - PREVIEW_RADIUS)
-	const end = Math.min(lines.length - 1, index + PREVIEW_RADIUS)
-	const items: PreviewLine[] = []
-	for (let i = start; i <= end; i++) {
-		const line = lines[i]
-		if (!line)
-			continue
-		items.push({
-			index: i,
-			line,
-			state: i < index ? 'past' : i === index ? 'current' : 'future',
-			distance: Math.abs(i - index),
-		})
-	}
-	return items
-})
-
-/** 换行时整块歌词淡入淡出，key 变化触发过渡 */
-const previewKey = computed(() => Math.max(0, lrcIndex.value))
+/** 有歌有词时才交给滚动歌词引擎，否则展示空状态提示 */
+const showLyrics = computed(() => !!currentSong.value && lrcLines.value.length > 0)
 
 // ---------- 进度条 ----------
 
@@ -231,13 +177,14 @@ const modeIcon = computed(() => {
 	return mode.value === 'random' ? 'tabler:arrows-cross' : 'tabler:repeat'
 })
 
+// Tabler 音量图标：volume=双弧（最大）、volume-2=单弧（较小）、volume-off=静音
 const volumeIcon = computed(() => {
 	if (muted.value || volume.value <= 0)
 		return 'tabler:volume-off'
-	if (volume.value < 0.4)
-		return 'tabler:volume'
-	return volume.value < 0.75 ? 'tabler:volume-2' : 'tabler:volume-3'
+	return volume.value <= 0.5 ? 'tabler:volume-2' : 'tabler:volume'
 })
+
+const volumePercent = computed(() => `${Math.round((muted.value ? 0 : volume.value) * 100)}%`)
 
 function onVolumeInput(event: Event) {
 	musicStore.setVolume(Number((event.target as HTMLInputElement).value))
@@ -251,16 +198,15 @@ function openImmersive() {
 	void router.push(`/music?id=${song.id}&start=${musicStore.currentSec.toFixed(2)}`)
 	emit('close')
 }
+
+/** 胶囊歌词条显隐（与设置联动） */
+function toggleCapsuleLyric() {
+	musicStore.setSetting('capsuleLyric', !settings.value.capsuleLyric)
+}
 </script>
 
 <template>
-<section
-	class="music-panel"
-	:class="{ 'hdr-on': hdrActive }"
-	role="dialog"
-	aria-label="音乐播放器"
-	:style="{ '--lyrics-scale': props.fontScale, ...hdrStyle }"
->
+<section class="music-panel" role="dialog" aria-label="音乐播放器">
 	<!-- 封面模糊底 + 主题色纱罩 -->
 	<div class="panel-backdrop" aria-hidden="true">
 		<img v-if="currentSong?.pic" class="panel-backdrop-img" :src="currentSong.pic" alt="" referrerpolicy="no-referrer">
@@ -278,14 +224,20 @@ function openImmersive() {
 			</p>
 			<div class="now-sub">
 				<span class="now-artist" :title="artistText">{{ artistText }}</span>
-				<BlogMusicInfoDots
-					:name="currentSong?.name"
-					:artist="currentSong?.artist"
-					:playing="playing"
-				/>
+				<BlogMusicCountdownDots />
 			</div>
 		</div>
 		<div class="panel-actions">
+			<button
+				class="icon-btn"
+				:class="{ active: settings.capsuleLyric }"
+				:aria-pressed="settings.capsuleLyric"
+				:aria-label="settings.capsuleLyric ? '隐藏胶囊歌词条' : '显示胶囊歌词条'"
+				:title="settings.capsuleLyric ? '隐藏胶囊歌词' : '显示胶囊歌词'"
+				@click="toggleCapsuleLyric"
+			>
+				<Icon name="tabler:subtitles" />
+			</button>
 			<button class="icon-btn" aria-label="打开沉浸式歌词页" title="沉浸式歌词页" @click="openImmersive">
 				<Icon name="tabler:arrows-maximize" />
 			</button>
@@ -305,59 +257,35 @@ function openImmersive() {
 		</div>
 	</header>
 
-	<!-- 歌词预览 / 歌单二选一 -->
+	<!-- 歌词滚动 / 歌单二选一 -->
 	<div class="panel-stage">
 		<Transition name="panel-view" mode="out-in">
 			<BlogMusicPlaylist v-if="playlistOpen" key="playlist" class="stage-playlist" />
-			<div v-else key="lyrics" class="lyric-preview">
-				<Transition v-if="currentSong && previewLines.length" name="line-swap" mode="out-in">
-					<div :key="previewKey" class="lyric-lines">
-						<p
-							v-for="item in previewLines"
-							:key="item.index"
-							class="preview-line"
-							:class="[`is-${item.state}`, { 'is-far': item.distance > 1 }]"
-						>
-							<span v-if="item.state === 'current'" class="karaoke-line">
-								<template v-if="item.line.words.length">
-									<span
-										v-for="(word, wi) in item.line.words"
-										:key="wi"
-										class="karaoke-word"
-										:class="{ sung: wi < wordIndex, current: wi === wordIndex }"
-										:data-text="word.text"
-										:style="{ '--word-dur': `${Math.max(0.12, word.dur)}s` }"
-									>{{ word.text }}</span>
-								</template>
-								<template v-else>{{ item.line.text }}</template>
-							</span>
-							<template v-else>
-								{{ item.line.text }}
-							</template>
-							<span
-								v-if="item.state === 'current' && settings.translate && item.line.trans"
-								class="preview-trans"
-							>{{ item.line.trans }}</span>
-						</p>
-					</div>
-				</Transition>
-				<p v-else class="lyric-empty">
-					{{ emptyHint }}
-				</p>
-			</div>
+			<BlogMusicLyrics
+				v-else-if="showLyrics"
+				key="lyrics"
+				class="stage-lyrics"
+				compact
+				:lines="lrcLines"
+				:effects="effects"
+				:active-index="lrcIndex"
+				:word-index="wordIndex"
+				:hdr="hdrActive"
+				:effects-enabled="settings.effects"
+				:translate="settings.translate"
+				:anchor="0.5"
+				@seek="musicStore.seekTo"
+			/>
+			<p v-else key="empty" class="lyric-empty">
+				{{ emptyHint }}
+			</p>
 		</Transition>
 	</div>
 
 	<!-- 更多控制浮层 -->
 	<div v-if="moreOpen" class="more-layer">
 		<Transition name="popover" appear>
-			<BlogMusicMoreMenu
-				:font-label="props.fontLabel"
-				:playlist-open="playlistOpen"
-				@close="emit('closeMore')"
-				@toggle-playlist="emit('togglePlaylist')"
-				@cycle-font="emit('cycleFont')"
-			/>
+			<BlogMusicMoreMenu @close="emit('closeMore')" />
 		</Transition>
 	</div>
 
@@ -416,9 +344,9 @@ function openImmersive() {
 		</button>
 	</div>
 
-	<!-- 底部：音量 + 工具 -->
+	<!-- 底部：只剩音量，工具入口统一收进右上角 -->
 	<div class="panel-footer">
-		<div class="volume-group">
+		<div class="volume-group" :style="{ '--volume-p': volumePercent }">
 			<button
 				class="tool-btn"
 				:aria-label="muted ? '取消静音' : '静音'"
@@ -437,36 +365,7 @@ function openImmersive() {
 				aria-label="音量"
 				@input="onVolumeInput"
 			>
-		</div>
-		<div class="tool-group">
-			<button
-				class="tool-btn"
-				:class="{ active: settings.translate }"
-				:aria-pressed="settings.translate"
-				aria-label="翻译歌词"
-				title="翻译歌词"
-				@click="musicStore.setSetting('translate', !settings.translate)"
-			>
-				<Icon name="tabler:language" />
-			</button>
-			<button
-				class="tool-btn"
-				:aria-label="`歌词字号：${props.fontLabel}`"
-				:title="`歌词字号：${props.fontLabel}`"
-				@click="emit('cycleFont')"
-			>
-				<Icon name="tabler:letter-case" />
-			</button>
-			<button
-				class="tool-btn more-trigger"
-				:class="{ active: moreOpen }"
-				:aria-expanded="moreOpen"
-				aria-label="更多播放设置"
-				title="更多控制"
-				@click="emit('toggleMore')"
-			>
-				<Icon name="tabler:dots" />
-			</button>
+			<span class="volume-value">{{ volumePercent }}</span>
 		</div>
 	</div>
 </section>
@@ -480,7 +379,7 @@ function openImmersive() {
 	flex-direction: column;
 	position: absolute;
 	overflow: hidden;
-	inset-inline-start: 0;
+	inset-inline: var(--panel-inset-start, 0) var(--panel-inset-end, auto);
 	bottom: calc(100% + 0.75rem);
 	width: var(--panel-width);
 	height: min(34rem, calc(100vh - 10.5rem));
@@ -490,6 +389,9 @@ function openImmersive() {
 	box-shadow: var(--box-shadow-1), var(--box-shadow-3);
 	background-color: var(--c-bg-a80);
 	backdrop-filter: blur(1.1rem) saturate(1.15);
+
+	// 伸缩锚点由胶囊停靠方向决定：左下角（默认）/ 右下角（停靠右侧）
+	transform-origin: var(--panel-origin, bottom left);
 	isolation: isolate;
 }
 
@@ -518,8 +420,8 @@ function openImmersive() {
 	background:
 		linear-gradient(
 			180deg,
-			var(--c-bg-a50) 0%,
-			var(--c-bg-a50) 42%,
+			var(--panel-veil, var(--c-bg-a50)) 0%,
+			var(--panel-veil, var(--c-bg-a50)) 42%,
 			var(--c-bg-a80) 78%,
 			var(--c-bg-a80) 100%
 		);
@@ -596,14 +498,15 @@ function openImmersive() {
 	display: flex;
 	flex-shrink: 0;
 	align-items: center;
-	gap: 0.05rem;
+	gap: 0;
+	margin-inline-end: -0.25rem;
 }
 
 .icon-btn {
 	display: grid;
 	place-items: center;
-	width: 1.9rem;
-	height: 1.9rem;
+	width: 1.85rem;
+	height: 1.85rem;
 	border-radius: 50%;
 	font-size: 0.95rem;
 	color: var(--c-text-2);
@@ -643,97 +546,10 @@ function openImmersive() {
 	min-height: 0;
 }
 
-.lyric-preview {
-	display: flex;
+// 滚动歌词引擎：撑满中间区域，弹簧滚动需要确定高度
+.stage-lyrics {
 	flex: 1 1 auto;
-	align-items: center;
-	justify-content: center;
-	overflow: hidden;
-	padding: 0.1rem 0.15rem;
-}
-
-.lyric-lines {
-	display: flex;
-	flex-direction: column;
-	gap: 0.45rem;
-	width: 100%;
-}
-
-.preview-line {
-	overflow: hidden;
-	max-height: 3.1em;
-	font-size: 0.78rem;
-	line-height: 1.5;
-	color: var(--c-text-3);
-	transition: color 0.25s, opacity 0.25s;
-
-	&.is-past {
-		opacity: 0.5;
-	}
-
-	&.is-future {
-		opacity: 0.72;
-	}
-
-	&.is-far {
-		opacity: 0.3;
-	}
-
-	&.is-current {
-		max-height: 3.2em;
-		font-size: calc(1.12rem * var(--lyrics-scale, 1));
-		font-weight: 600;
-		line-height: 1.45;
-		text-shadow: 0 1px 0.6rem var(--c-bg-a80);
-		color: var(--c-text-1);
-	}
-}
-
-.karaoke-word {
-	position: relative;
-	transition: color 0.22s;
-
-	// 唱过的字：主色
-	&.sung {
-		color: var(--c-primary);
-	}
-
-	// 正在唱的字：伪元素按字时值填充，避免逐帧改 DOM
-	&.current {
-		color: var(--c-text-1);
-
-		&::after {
-			content: attr(data-text);
-			position: absolute;
-			overflow: hidden;
-			inset: 0;
-			clip-path: inset(0 100% 0 0);
-			white-space: pre;
-			color: var(--c-primary);
-			animation: music-panel-word-fill var(--word-dur, 0.3s) linear forwards;
-			pointer-events: none;
-		}
-	}
-}
-
-// HDR 开启时，正在唱的字用 PQ 编码的亮光图片填充
-.music-panel.hdr-on .karaoke-word.current::after {
-	/* stylelint-disable-next-line property-no-vendor-prefix */
-	-webkit-background-clip: text;
-	background-clip: text;
-	background-image: var(--karaoke-hdr);
-	color: transparent;
-	-webkit-text-fill-color: transparent;
-}
-
-.preview-trans {
-	display: block;
-	opacity: 0.85;
-	margin-top: 0.12em;
-	font-size: 0.7em;
-	font-weight: 400;
-	line-height: 1.45;
-	color: var(--c-text-2);
+	min-height: 0;
 }
 
 .lyric-empty {
@@ -745,19 +561,11 @@ function openImmersive() {
 	color: var(--c-text-3);
 }
 
-/* 歌词换行与歌单切换的过渡 */
+/* 歌单视图与歌词视图切换的过渡 */
 
-.line-swap-enter-active,
-.line-swap-leave-active,
 .panel-view-enter-active,
 .panel-view-leave-active {
 	transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-.line-swap-enter-from,
-.line-swap-leave-to {
-	opacity: 0;
-	transform: translateY(0.4rem);
 }
 
 .panel-view-enter-from,
@@ -826,7 +634,7 @@ function openImmersive() {
 	width: 100%;
 	border-radius: inherit;
 	background: linear-gradient(90deg, var(--c-primary), var(--c-accent, var(--c-primary)));
-	transform-origin: inline-start;
+	transform-origin: 0 50%;
 	transition: transform 0.2s linear;
 	pointer-events: none;
 }
@@ -925,13 +733,11 @@ function openImmersive() {
 	}
 }
 
-/* ---------- 底部工具 ---------- */
+/* ---------- 底部音量 ---------- */
 
 .panel-footer {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
 	position: relative;
 	padding: 0 0.8rem 0.7rem;
 	z-index: 1;
@@ -941,15 +747,25 @@ function openImmersive() {
 	display: flex;
 	flex: 1 1 auto;
 	align-items: center;
-	gap: 0.3rem;
+	gap: 0.35rem;
 	min-width: 0;
 }
 
+.volume-value {
+	flex-shrink: 0;
+	min-width: 2.2rem;
+	font-size: 0.7rem;
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+	color: var(--c-text-3);
+}
+
+// 音量滑杆：轨道用主色蓝色按比例填充（--volume-p），滑块只在 hover/focus 时出现
 .volume-slider {
 	flex: 1 1 auto;
 	height: 0.9rem;
 	min-width: 3rem;
-	max-width: 7rem;
+	max-width: 8rem;
 	background: transparent;
 	appearance: none;
 	cursor: pointer;
@@ -957,31 +773,57 @@ function openImmersive() {
 	&::-webkit-slider-runnable-track {
 		height: 0.22rem;
 		border-radius: 1rem;
-		background-color: var(--c-bg-soft);
+		background:
+			linear-gradient(
+				to right,
+				var(--c-primary) var(--volume-p, 0%),
+				color-mix(in srgb, var(--c-text-3) 32%, transparent) var(--volume-p, 0%)
+			);
 	}
 
 	&::-webkit-slider-thumb {
+		opacity: 0;
 		width: 0.7rem;
 		height: 0.7rem;
 		margin-top: -0.24rem;
 		border-radius: 50%;
 		box-shadow: var(--box-shadow-1);
 		background-color: var(--c-primary);
+		transition: opacity 0.18s;
 		appearance: none;
 	}
 
 	&::-moz-range-track {
 		height: 0.22rem;
 		border-radius: 1rem;
-		background-color: var(--c-bg-soft);
+		background-color: color-mix(in srgb, var(--c-text-3) 32%, transparent);
+	}
+
+	&::-moz-range-progress {
+		height: 0.22rem;
+		border-radius: 1rem;
+		background-color: var(--c-primary);
 	}
 
 	&::-moz-range-thumb {
+		opacity: 0;
 		width: 0.7rem;
 		height: 0.7rem;
 		border: none;
 		border-radius: 50%;
 		background-color: var(--c-primary);
+		transition: opacity 0.18s;
+	}
+
+	&:hover,
+	&:focus-visible {
+		&::-webkit-slider-thumb {
+			opacity: 1;
+		}
+
+		&::-moz-range-thumb {
+			opacity: 1;
+		}
 	}
 
 	&:focus-visible {
@@ -990,15 +832,9 @@ function openImmersive() {
 	}
 }
 
-.tool-group {
-	display: flex;
-	flex-shrink: 0;
-	align-items: center;
-	gap: 0.05rem;
-}
-
 .tool-btn {
 	display: grid;
+	flex-shrink: 0;
 	place-items: center;
 	width: 2rem;
 	height: 2rem;
@@ -1021,16 +857,6 @@ function openImmersive() {
 	&.active {
 		background-color: var(--ld-bg-active);
 		color: var(--c-primary);
-	}
-}
-
-@keyframes music-panel-word-fill {
-	from {
-		clip-path: inset(0 100% 0 0);
-	}
-
-	to {
-		clip-path: inset(0 0 0 0);
 	}
 }
 
@@ -1098,14 +924,17 @@ function openImmersive() {
 	}
 
 	.icon-btn {
-		width: 1.75rem;
-		height: 1.75rem;
+		width: 1.72rem;
+		height: 1.72rem;
+		font-size: 0.9rem;
+	}
+
+	.panel-actions {
+		margin-inline-end: -0.35rem;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.line-swap-enter-active,
-	.line-swap-leave-active,
 	.panel-view-enter-active,
 	.panel-view-leave-active,
 	.popover-enter-active,
@@ -1113,15 +942,18 @@ function openImmersive() {
 		transition: opacity 0.2s;
 	}
 
-	.progress-fill,
-	.progress-thumb,
-	.progress-track {
-		transition: none;
+	.panel-view-enter-from,
+	.panel-view-leave-to,
+	.popover-enter-from,
+	.popover-leave-to {
+		transform: none;
 	}
 
-	.karaoke-word.current::after {
-		clip-path: inset(0 0 0 0);
-		animation: none;
+	.progress-fill,
+	.progress-thumb,
+	.progress-track,
+	.volume-slider {
+		transition: none;
 	}
 }
 </style>
