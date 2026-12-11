@@ -23,7 +23,8 @@ function isSectionActive(item: NavItem) {
 }
 
 function isExpanded(item: NavItem) {
-	return expanded[item.url] ?? false
+	// 二级菜单默认展开，用户手动收起后按记录值
+	return expanded[item.url] ?? true
 }
 
 function toggleExpanded(item: NavItem) {
