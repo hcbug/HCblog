@@ -99,7 +99,8 @@ async function resolveGeo(ip: string): Promise<{ geo: Geo | null, cached: boolea
 		return { geo: hit, cached: true }
 
 	const geo = await lookupGeo(`geo:${ip}`, async () => {
-		const result = await lookupIpSb(ip) ?? await lookupIpApiCo(ip)
+		// 中文 IP 用百度开放数据更准（境外 IP 自动落到 ip.sb / ipapi.co 兜底）
+		const result = await lookupBaidu(ip) ?? await lookupIpSb(ip) ?? await lookupIpApiCo(ip)
 		geoCache.set(ip, result, result ? GEO_TTL : GEO_FAIL_TTL)
 		return result
 	})
@@ -228,12 +229,123 @@ const JIANGSU_CITY_CN: Record<string, string> = {
 	'Taizhou': '泰州市',
 }
 
+/** 江苏省各市坐标（用于距离估算，百度接口只给地名） */
+const JIANGSU_CITY_COORDS: Record<string, [number, number]> = {
+	南京市: [118.7969, 32.0603],
+	苏州市: [120.5853, 31.2989],
+	无锡市: [120.3119, 31.4912],
+	常州市: [119.974, 31.8112],
+	南通市: [120.8943, 31.9802],
+	宿迁市: [118.2755, 33.9631],
+	徐州市: [117.1848, 34.2618],
+	连云港市: [119.2216, 34.5967],
+	淮安市: [119.0153, 33.6104],
+	盐城市: [120.1631, 33.3776],
+	扬州市: [119.4217, 32.3932],
+	镇江市: [119.425, 32.1892],
+	泰州市: [119.9152, 32.4849],
+}
+
+/** 省/直辖市/特别行政区中心坐标：百度接口不给经纬度，用它估算距离 */
+const REGION_COORDS: Record<string, [number, number]> = {
+	北京市: [116.4053, 39.905],
+	天津市: [117.1902, 39.1256],
+	河北省: [114.5025, 38.0455],
+	山西省: [112.5492, 37.857],
+	内蒙古自治区: [111.6708, 40.8183],
+	辽宁省: [123.4291, 41.7968],
+	吉林省: [125.3245, 43.8868],
+	黑龙江省: [126.6425, 45.7569],
+	上海市: [121.4726, 31.2317],
+	江苏省: [118.7674, 32.0415],
+	浙江省: [120.1536, 30.2875],
+	安徽省: [117.283, 31.8612],
+	福建省: [119.3062, 26.0753],
+	江西省: [115.8922, 28.6765],
+	山东省: [117, 36.6758],
+	河南省: [113.6654, 34.7579],
+	湖北省: [114.2986, 30.5844],
+	湖南省: [112.9823, 28.1941],
+	广东省: [113.2644, 23.1291],
+	广西壮族自治区: [108.3200, 22.8240],
+	海南省: [110.3312, 20.0311],
+	重庆市: [106.5049, 29.5332],
+	四川省: [104.0657, 30.6595],
+	贵州省: [106.7135, 26.5783],
+	云南省: [102.7123, 25.0406],
+	西藏自治区: [91.1322, 29.6604],
+	陕西省: [108.948, 34.2632],
+	甘肃省: [103.8236, 36.058],
+	青海省: [101.7782, 36.6171],
+	宁夏回族自治区: [106.2782, 38.4664],
+	新疆维吾尔自治区: [87.6177, 43.7928],
+	台湾省: [121.5091, 25.0443],
+	香港特别行政区: [114.1734, 22.3203],
+	澳门特别行政区: [113.5491, 22.1988],
+}
+
+/** 中国大陆省级行政区：百度返回的地名里用它切出省份 */
+const PROVINCE_SUFFIX_RE = /^(.+?(?:省|自治区|特别行政区))/
+
+function parseBaiduLocation(location: string): Geo | null {
+	const text = (location || '').trim()
+	if (!text)
+		return null
+	// “江苏省宿迁市 电信” / “浙江省杭州市 阿里云” / “美国”
+	const main = text.split(/\s+/)[0] || ''
+	if (!main)
+		return null
+
+	const provinceMatch = main.match(PROVINCE_SUFFIX_RE)
+	if (provinceMatch) {
+		const province = provinceMatch[1]!
+		const rest = main.slice(province.length)
+		const city = /(?:市|自治州|地区|盟)$/.test(rest) ? rest : ''
+		const point = city ? JIANGSU_CITY_COORDS[city] ?? REGION_COORDS[province] : REGION_COORDS[province]
+		return {
+			nation: '中国',
+			province,
+			city,
+			lng: point?.[0],
+			lat: point?.[1],
+		}
+	}
+
+	// 直辖市：百度通常直接返回 “北京市” / “上海市”
+	if (/^(?:北京|上海|天津|重庆)市$/.test(main)) {
+		const point = REGION_COORDS[main]
+		return { nation: '中国', province: main, city: main, lng: point?.[0], lat: point?.[1] }
+	}
+
+	// 港澳台或海外：只有国家/地区名，没有经纬度就不显示距离
+	return { nation: main, province: '', city: '' }
+}
+
+async function lookupBaidu(ip?: string): Promise<Geo | null> {
+	if (!ip)
+		return null
+	try {
+		const res = await fetch(
+			`https://opendata.baidu.com/api.php?query=${encodeURIComponent(ip)}&co=&resource_id=6006&oe=utf8`,
+			{ cache: 'no-store', signal: AbortSignal.timeout(4000), headers: { 'user-agent': 'Mozilla/5.0' } },
+		)
+		if (!res.ok)
+			return null
+		const json = await res.json() as { data?: { location?: string }[] }
+		const location = json?.data?.[0]?.location
+		return location ? parseBaiduLocation(location) : null
+	}
+	catch {
+		return null
+	}
+}
+
 function cnify(geo: Geo): Geo {
 	const nation = NATION_CN[geo.nation] ?? geo.nation
 	const province = PROVINCE_CN[geo.province] ?? geo.province
-	// 城市名多为英文，识别不了的就不展示，避免“江苏省 Nanjing”这种混搭
+	// 百度返回的已经是中文；ip.sb 等返回英文，这里做一次映射，识别不了就不展示
 	const city = province === '江苏省'
-		? JIANGSU_CITY_CN[geo.city] ?? ''
+		? JIANGSU_CITY_CN[geo.city] ?? (/[\u4E00-\u9FA5]/.test(geo.city) ? geo.city : '')
 		: /[\u4E00-\u9FA5]/.test(geo.city) ? geo.city : ''
 	return { ...geo, nation, province, city }
 }
@@ -324,7 +436,7 @@ function compose(geo: Geo | null): string {
 
 	const cn = cnify(geo)
 	const where = cn.nation === '中国' && cn.province
-		? `${cn.province}${cn.city ? ` ${cn.city}` : ''}`.trim()
+		? `${cn.province}${cn.city && cn.city !== cn.province ? ` ${cn.city}` : ''}`.trim()
 		: cn.nation || '远方'
 
 	const dist = typeof cn.lng === 'number' && typeof cn.lat === 'number'
