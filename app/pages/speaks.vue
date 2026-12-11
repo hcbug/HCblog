@@ -149,12 +149,10 @@ const speaks = computed<SpeakEntry[]>(() => {
 	border: 1px solid var(--c-border);
 	border-radius: 0.9rem;
 
-	// 只过渡需要的属性，覆盖全局 .card 的 transition: all
+	// 只过渡需要的属性，覆盖全局 .card 的 transition: all（悬停不再向上位移）
 	transition:
-		transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
 		box-shadow 0.34s ease,
 		border-color 0.34s ease;
-	will-change: transform;
 	break-inside: avoid;
 
 	// 悬停时卡片上沿亮起一条渐变光，代替生硬的位移
@@ -174,7 +172,6 @@ const speaks = computed<SpeakEntry[]>(() => {
 		&:hover {
 			border-color: var(--c-primary-soft);
 			box-shadow: var(--box-shadow-1), var(--box-shadow-3);
-			transform: translateY(-4px);
 
 			&::before {
 				opacity: 0.6;

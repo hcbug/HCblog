@@ -80,21 +80,22 @@
 }
 
 @keyframes scrollcheck-x {
+	// 未滚动：只虚化右侧；滚动中：两侧都虚化；滚到最右：只虚化左侧
 	0% {
 		mask-image:
 			linear-gradient(to var(--end), #FFF calc(100% - var(--fadeout-width)), transparent),
 			linear-gradient(to top, #FFF var(--scrollbar-height), transparent var(--scrollbar-height));
 	}
 
-	0.01%, 99.99% {
+	0.5%, 99.5% {
 		mask-image:
-			linear-gradient(to var(--end), #FFF var(--start-offset), transparent var(--start-offset), #FFF calc(var(--start-offset) + var(--fadeout-width)), #FFF calc(100% - var(--fadeout-width)), transparent),
+			linear-gradient(to var(--end), transparent, #FFF var(--fadeout-width), #FFF calc(100% - var(--fadeout-width)), transparent),
 			linear-gradient(to top, #FFF var(--scrollbar-height), transparent var(--scrollbar-height));
 	}
 
 	100% {
 		mask-image:
-			linear-gradient(to var(--end), #FFF var(--start-offset), transparent var(--start-offset), #FFF calc(var(--start-offset) + var(--fadeout-width))),
+			linear-gradient(to var(--end), transparent, #FFF var(--fadeout-width)),
 			linear-gradient(to top, #FFF var(--scrollbar-height), transparent var(--scrollbar-height));
 	}
 }

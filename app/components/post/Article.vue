@@ -39,12 +39,12 @@ function onPointerLeave(e: PointerEvent) {
 		</p>
 
 		<div class="article-info">
-			<span v-if="pin" class="article-pin" v-tip="'置顶文章'">
+			<span v-if="pin" v-tip="'置顶文章'" class="article-pin">
 				<Icon name="tabler:pin-filled" />
 				置顶
 			</span>
 
-			<span v-if="locked" class="article-lock" v-tip="'加密文章'">
+			<span v-if="locked" v-tip="'加密文章'" class="article-lock">
 				<Icon name="tabler:lock" />
 			</span>
 
@@ -88,12 +88,12 @@ function onPointerLeave(e: PointerEvent) {
 	&::after {
 		content: "";
 		position: absolute;
+		opacity: 0;
 		inset: 0;
 		border-radius: inherit;
 		background: radial-gradient(16rem circle at var(--mx, 50%) var(--my, 50%), var(--c-primary-soft), transparent 65%);
-		opacity: 0;
-		pointer-events: none;
 		transition: opacity 0.25s;
+		pointer-events: none;
 		z-index: -1;
 	}
 
@@ -110,11 +110,11 @@ function onPointerLeave(e: PointerEvent) {
 	}
 }
 
-/* 3D 内倾：悬停处向内凹陷，移开平滑回正（覆盖 .card.upraise 的位移） */
+/* 3D 内倾：悬停处向内凹陷，移开平滑回正（不再向上位移，保留视差与光晕） */
 @media (hover: hover) {
 	.article-card.card.upraise:hover {
 		box-shadow: var(--box-shadow-3);
-		transform: perspective(700px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-2px);
+		transform: perspective(700px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
 		transition: box-shadow 0.2s, transform 0.12s linear;
 	}
 
