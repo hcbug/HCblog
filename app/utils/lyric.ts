@@ -1,7 +1,8 @@
 /**
  * 歌词解析工具（纯函数，供播放器使用）：
- * - LRC / YRC / 翻译行解析
+ * - LRC / YRC / 翻译行 / 罗马音解析
  * - 无官方逐字时间轴时，按字符权重合成卡拉OK节奏
+ * - 过滤作词/作曲等非歌词行（首尾裁剪），避免它们出现在歌词舞台里
  */
 
 export interface WordSeg {
@@ -14,7 +15,16 @@ export interface LrcLine {
 	time: number
 	text: string
 	words: WordSeg[]
+	/** 翻译行 */
 	trans?: string
+	/** 罗马音/音译行（网易云 romalrc） */
+	roma?: string
+}
+
+/** 纯文本歌词行（翻译、罗马音共用） */
+interface PlainLyricLine {
+	time: number
+	text: string
 }
 
 const CJK_RE = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
@@ -123,8 +133,8 @@ export function parseYrc(yrc: string): LrcLine[] {
 	return lines
 }
 
-/** 解析 LRC 并合成逐字节奏，附带匹配翻译行 */
-export function parseLrcWithWords(lrc: string, tlyric?: string): LrcLine[] {
+/** 解析 LRC 并合成逐字节奏，附带匹配翻译行与罗马音 */
+export function parseLrcWithWords(lrc: string, tlyric?: string, romalrc?: string): LrcLine[] {
 	const rawLines: { time: number, text: string }[] = []
 	for (const raw of lrc.split('\n')) {
 		const matches = [...raw.matchAll(/\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)]
@@ -140,27 +150,16 @@ export function parseLrcWithWords(lrc: string, tlyric?: string): LrcLine[] {
 	}
 	rawLines.sort((a, b) => a.time - b.time)
 
-	const transLines = tlyric ? parseLrcPlain(tlyric) : []
-	let transCursor = 0
-
-	return rawLines.map((line, index) => {
+	const lines = rawLines.map((line, index) => {
 		const nextTime = rawLines[index + 1]?.time ?? line.time + 8
 		const dur = Math.min(Math.max(nextTime - line.time, 0.4), 8)
-		let trans: string | undefined
-		while (transCursor < transLines.length && transLines[transCursor]!.time < line.time - 0.35)
-			transCursor++
-		const candidate = transLines[transCursor]
-		if (candidate && candidate.time <= line.time + 0.35) {
-			trans = candidate.text
-			transCursor++
-		}
 		return {
 			time: line.time,
 			text: line.text,
 			words: synthesizeWords(line.text, line.time, dur),
-			trans,
 		}
 	})
+	return attachSidecars(lines, tlyric, romalrc)
 }
 
 /** 解析纯 LRC（不含逐字合成），用于翻译行等 */
@@ -177,4 +176,79 @@ export function parseLrcPlain(lrc: string): { time: number, text: string }[] {
 		lines.push({ time: Number(match[1]) * 60 + Number(match[2]) + frac, text })
 	}
 	return lines.sort((a, b) => a.time - b.time)
+}
+
+/** 把翻译行 / 罗马音按时间就近贴到主歌词上（YRC 与 LRC 两条路径共用） */
+export function attachSidecars(lines: LrcLine[], tlyric?: string, romalrc?: string): LrcLine[] {
+	const trans = tlyric ? parseLrcPlain(tlyric) : []
+	const roma = romalrc ? parseLrcPlain(romalrc) : []
+	if (!trans.length && !roma.length)
+		return lines
+
+	const pick = (pool: PlainLyricLine[], index: number): PlainLyricLine | undefined => {
+		const time = lines[index]?.time ?? 0
+		let candidate: PlainLyricLine | undefined
+		for (let i = 0; i < pool.length; i++) {
+			const item = pool[i]!
+			if (Math.abs(item.time - time) <= 0.6) {
+				candidate = item
+				break
+			}
+			if (item.time > time + 0.6)
+				break
+		}
+		return candidate
+	}
+
+	return lines.map((line, index) => ({
+		...line,
+		trans: line.trans ?? pick(trans, index)?.text,
+		roma: line.roma ?? pick(roma, index)?.text,
+	}))
+}
+
+/** 作词/作曲/编曲之类的信息行：不是歌词，不该出现在歌词舞台 */
+const CREDIT_RE = /^(?:作词|作曲|编曲|制作人|出品人?|监制|发行人?|录音师?|混音师?|母带|吉他|贝斯|[鼓词曲]|键盘|弦乐|和声|配唱|人声编辑|统筹|策划|营销|视觉|封面|原唱|翻唱|演唱|OP|SP|Producer|Composer|Arranger|Lyricist|Mixing|Mastering)\s*[:：]/i
+const CREDIT_INLINE_RE = /(?:^|\s)(?:作词|作曲|编曲|制作人|出品|发行|监制|录音|混音|母带)\s*[:：]/
+const TRAILING_CREDIT_RE = /^(?:未经许可|未经授权|版权所有|本歌曲|本专辑|禁止|特别鸣谢|鸣谢|暂无歌词|纯音乐|请欣赏|OP\s*[:：]|SP\s*[:：])/i
+
+function isCreditLine(text: string): boolean {
+	const value = text.trim()
+	if (!value)
+		return true
+	return CREDIT_RE.test(value) || CREDIT_INLINE_RE.test(value) || TRAILING_CREDIT_RE.test(value)
+}
+
+const CJK_CHAR_RE = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
+/** 只有一个西文单词的行（如歌手名 Ronghao / Gigi），用于裁掉开头的署名行 */
+const SINGLE_LATIN_NAME_RE = /^[A-Z][A-Z0-9.'’·-]{0,20}$/i
+
+/**
+ * 去掉开头和结尾的非歌词行（作词/作曲/歌手署名/未经许可…）。
+ * 只裁剪首尾，避免误删正文里恰好带冒号的歌词；
+ * 纯西文署名行只在「后面的歌词含中日韩文字」时裁掉，避免误伤英文歌。
+ */
+export function filterCreditLines(lines: LrcLine[]): LrcLine[] {
+	let start = 0
+	let end = lines.length
+	while (start < end && isCreditLine(lines[start]!.text))
+		start++
+	while (end > start && isCreditLine(lines[end - 1]!.text))
+		end--
+
+	let body = lines.slice(start, end)
+	const hasCjk = body.some(line => CJK_CHAR_RE.test(line.text))
+	if (hasCjk) {
+		let first = 0
+		while (first < body.length && SINGLE_LATIN_NAME_RE.test(body[first]!.text.trim()))
+			first++
+		let last = body.length
+		while (last > first && SINGLE_LATIN_NAME_RE.test(body[last - 1]!.text.trim()))
+			last--
+		if (first > 0 || last < body.length)
+			body = body.slice(first, last)
+	}
+
+	// 中间的纯信息行（如重复的作词信息）也一并去掉
+	return body.filter(line => !CREDIT_RE.test(line.text.trim()))
 }

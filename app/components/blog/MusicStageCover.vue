@@ -1,19 +1,31 @@
 <script setup lang="ts">
 /**
- * 播放页左侧的封面舞台：大圆角封面卡 + 歌曲名/歌手 + 三点歌曲信息。
- * 桌面端压在左侧一列，移动端点「封面」后也会用它撑起一块视觉重心。
+ * 播放页左侧的封面舞台：大圆角封面卡 + 标题/副标题/歌手。
+ * - 歌名/副标题/歌手分别交给 <BlogMusicMarquee>，过长时缓慢横向滚动；
+ * - 播放时整张卡轻轻放大并加一层光晕，暂停回弹（纯 transform，不触发重排）；
+ * - 有 MV 时封面左下角出现一个图标徽标（无文字），点击由页面打开视频层。
  */
 withDefaults(defineProps<{
 	name?: string
 	artist?: string
+	/** 副标题（网易云 alias），以「（副标题）」的形式跟在歌名下 */
+	alias?: string
 	pic?: string
 	playing?: boolean
+	/** 是否有 MV 入口 */
+	hasMv?: boolean
 }>(), {
 	name: '',
 	artist: '',
+	alias: '',
 	pic: '',
 	playing: false,
+	hasMv: false,
 })
+
+const emit = defineEmits<{
+	playMv: []
+}>()
 </script>
 
 <template>
@@ -32,19 +44,28 @@ withDefaults(defineProps<{
 			<Icon name="tabler:music" />
 		</div>
 		<span class="cover-gloss" aria-hidden="true" />
+
+		<button
+			v-if="hasMv"
+			type="button"
+			class="cover-mv"
+			title="播放 MV"
+			aria-label="播放 MV"
+			@click="emit('playMv')"
+		>
+			<Icon name="tabler:movie" />
+		</button>
 	</div>
 
 	<figcaption class="cover-meta">
-		<p class="cover-eyebrow">
-			<span class="eyebrow-dot" aria-hidden="true" />
-			<span>{{ playing ? '正在播放' : '沉浸式播放' }}</span>
+		<p class="cover-eyebrow" aria-hidden="true">
+			<span class="eyebrow-dot" />
 		</p>
 		<h1 class="cover-name">
-			{{ name || '正在加载…' }}
+			<BlogMusicMarquee :text="name || '正在加载…'" :speed="30" />
 		</h1>
-		<p class="cover-artist">
-			{{ artist || '—' }}
-		</p>
+		<BlogMusicMarquee v-if="alias" class="cover-alias" :text="`（${alias}）`" :speed="24" />
+		<BlogMusicMarquee class="cover-artist" :text="artist || '—'" :speed="22" />
 		<BlogMusicCountdownDots class="cover-dots" />
 	</figcaption>
 </figure>
@@ -66,13 +87,25 @@ withDefaults(defineProps<{
 	width: 100%;
 	max-width: 100%;
 	aspect-ratio: 1;
-	border-radius: 1.35rem;
+	border-radius: 1.4rem;
 	box-shadow:
 		inset 0 0 0 1px rgb(255 255 255 / 16%),
 		0 1.5rem 3.5rem rgb(3 5 14 / 58%),
 		0 0.25rem 0.8rem rgb(3 5 14 / 35%);
 	background-color: rgb(255 255 255 / 6%);
-	transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.6s ease;
+	transform-origin: center;
+	transition:
+		transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+		box-shadow 0.55s ease;
+}
+
+// 播放时的「变大 / 回弹」：只动 transform 与阴影，不参与布局
+.stage-cover.playing .cover-frame {
+	box-shadow:
+		inset 0 0 0 1px rgb(255 255 255 / 22%),
+		0 1.9rem 4.2rem rgb(3 5 14 / 62%),
+		0 0 3.2rem rgb(140 168 255 / 26%);
+	transform: scale(1.028);
 }
 
 .cover-img {
@@ -104,6 +137,41 @@ withDefaults(defineProps<{
 	pointer-events: none;
 }
 
+// MV 入口：图标徽标，不写字
+.cover-mv {
+	display: grid;
+	place-items: center;
+	position: absolute;
+	inset-block-end: 0.7rem;
+	inset-inline-start: 0.7rem;
+	width: 2.15rem;
+	height: 2.15rem;
+	border: 1px solid rgb(255 255 255 / 22%);
+	border-radius: 50%;
+	box-shadow: 0 0.4rem 1rem rgb(2 4 10 / 45%);
+	background: rgb(8 11 20 / 58%);
+	backdrop-filter: blur(0.6rem);
+	font-size: 1.05rem;
+	color: rgb(255 255 255 / 88%);
+	transition: background-color 0.2s, transform 0.2s, border-color 0.2s;
+	z-index: 2;
+
+	&:hover {
+		border-color: rgb(168 192 255 / 55%);
+		background: rgb(20 26 44 / 78%);
+		color: #FFF;
+	}
+
+	&:active {
+		transform: scale(0.94);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
+}
+
 // 播放时封面外圈轻轻呼吸
 .stage-cover.playing .cover-frame::after {
 	content: "";
@@ -119,7 +187,7 @@ withDefaults(defineProps<{
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	gap: 0.25rem;
+	gap: 0.22rem;
 	width: 100%;
 	min-width: 0;
 }
@@ -127,13 +195,8 @@ withDefaults(defineProps<{
 .cover-eyebrow {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
-	margin-bottom: 0.15rem;
-	font-size: 0.72rem;
-	font-weight: 500;
-	letter-spacing: 0.22em;
-	text-transform: uppercase;
-	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+	min-height: 0.8rem;
+	margin-bottom: 0.1rem;
 
 	.eyebrow-dot {
 		width: 0.4rem;
@@ -149,24 +212,27 @@ withDefaults(defineProps<{
 }
 
 .cover-name {
-	overflow: hidden;
-	overflow-wrap: anywhere;
-	max-width: 100%;
+	width: 100%;
+	min-width: 0;
 	font-size: clamp(1.35rem, 1.9vw, 2rem);
 	font-weight: 700;
 	letter-spacing: 0.005em;
 	line-height: 1.22;
-	text-wrap: balance;
 	color: var(--stage-ink, #F7F8FF);
 }
 
+.cover-alias {
+	width: 100%;
+	font-size: clamp(0.72rem, 0.9vw, 0.85rem);
+	letter-spacing: 0.02em;
+	line-height: 1.55;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
 .cover-artist {
-	overflow: hidden;
-	max-width: 100%;
+	width: 100%;
 	font-size: clamp(0.85rem, 1vw, 1rem);
 	line-height: 1.5;
-	white-space: nowrap;
-	text-overflow: ellipsis;
 	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
 }
 
@@ -199,43 +265,22 @@ withDefaults(defineProps<{
 
 	50% {
 		opacity: 1;
-		transform: scale(1.05);
-	}
-}
-
-@media (max-width: $breakpoint-mobile) {
-	.stage-cover {
-		align-items: center;
-		gap: 0.9rem;
-		text-align: center;
-	}
-
-	.cover-frame {
-		border-radius: 1rem;
-	}
-
-	.cover-meta {
-		align-items: center;
-	}
-
-	.cover-name {
-		font-size: 1.15rem;
-	}
-
-	.cover-eyebrow {
-		font-size: 0.62rem;
-		letter-spacing: 0.18em;
+		transform: scale(1);
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.cover-frame {
+		transition: none;
+	}
+
+	.stage-cover.playing .cover-frame {
+		transform: none;
+	}
+
 	.stage-cover.playing .cover-frame::after,
 	.stage-cover.playing .eyebrow-dot {
 		animation: none;
-	}
-
-	.cover-frame {
-		transition: none;
 	}
 }
 </style>

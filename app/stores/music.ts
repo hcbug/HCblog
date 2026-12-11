@@ -12,7 +12,7 @@
 
 import type { LrcLine } from '../utils/lyric'
 import type { LyricEffect } from '../utils/lyric-effects'
-import { parseLrcWithWords, parseYrc } from '../utils/lyric'
+import { attachSidecars, filterCreditLines, parseLrcWithWords, parseYrc } from '../utils/lyric'
 import { analyzeLyricEffects, DEFAULT_EFFECT } from '../utils/lyric-effects'
 
 export interface Song {
@@ -20,6 +20,12 @@ export interface Song {
 	name: string
 	artist: string
 	pic?: string
+	/** 副标题（网易云 alias），例如「香港回归祖国25周年主题歌曲」 */
+	alias?: string
+	/** 专辑名 */
+	album?: string
+	/** 是否有 MV（mvid），用于沉浸页的 MV 入口 */
+	mvid?: string
 }
 
 /** 卡拉OK式前奏/间奏倒计时：3 个点，每过三分之一就灭一个 */
@@ -377,6 +383,26 @@ export const useMusicStore = defineStore('music', () => {
 	}
 
 	async function fetchSongMeta(id: string): Promise<Song | null> {
+		// 优先走 /api/song：能拿到 alias / 专辑 / mvid
+		try {
+			const detail = await $fetch<{ name?: string, artist?: string, alias?: string, album?: string, albumPic?: string, mvid?: string }>('/api/song', {
+				params: { id },
+				timeout: 10_000,
+			})
+			if (detail?.name) {
+				const picId = extractPicId(detail.albumPic)
+				return {
+					id,
+					name: detail.name,
+					artist: detail.artist || '未知歌手',
+					pic: picId ? `/api/pic?id=${picId}&size=600` : undefined,
+					alias: detail.alias,
+					album: detail.album,
+					mvid: detail.mvid,
+				}
+			}
+		}
+		catch {}
 		try {
 			const raw: unknown = await $fetch('/api/meting', {
 				params: { type: 'song', id },
@@ -390,11 +416,49 @@ export const useMusicStore = defineStore('music', () => {
 		}
 	}
 
+	/** 从 CDN 封面地址里取出图片 id（用于换成本站更大的 /api/pic） */
+	function extractPicId(url: string | undefined): string | null {
+		if (!url)
+			return null
+		const match = url.match(/\/(\d+)\.(?:jpg|jpeg|png|webp)/i)
+		return match?.[1] ?? null
+	}
+
+	/** 播放时补全歌曲详情（副标题/专辑/MV），失败静默；每首歌只查一次 */
+	const detailLoaded = new Set<string>()
+	const detailPending = new Set<string>()
+	async function loadSongDetail(song: Song) {
+		if (detailLoaded.has(song.id) || detailPending.has(song.id))
+			return
+		detailPending.add(song.id)
+		try {
+			const detail = await $fetch<{ alias?: string, album?: string, mvid?: string }>('/api/song', {
+				params: { id: song.id },
+				timeout: 8000,
+			})
+			const index = songs.value.findIndex(item => item.id === song.id)
+			if (!detail || index < 0)
+				return
+			const current = songs.value[index]!
+			songs.value[index] = {
+				...current,
+				alias: detail.alias ?? current.alias,
+				album: detail.album ?? current.album,
+				mvid: detail.mvid ?? current.mvid,
+			}
+		}
+		catch {}
+		finally {
+			detailPending.delete(song.id)
+			detailLoaded.add(song.id)
+		}
+	}
+
 	// ---------- 歌词 ----------
 
-	async function fetchLyricPayload(id: string): Promise<{ lyric?: string, tlyric?: string, yrc?: string } | null> {
+	async function fetchLyricPayload(id: string): Promise<{ lyric?: string, tlyric?: string, yrc?: string, romalrc?: string } | null> {
 		try {
-			const res = await $fetch<{ lyric?: string, tlyric?: string, yrc?: string }>(`/api/lyric?id=${id}`, { timeout: 8000 })
+			const res = await $fetch<{ lyric?: string, tlyric?: string, yrc?: string, romalrc?: string }>(`/api/lyric?id=${id}`, { timeout: 8000 })
 			if (res?.lyric || res?.yrc)
 				return res
 		}
@@ -429,9 +493,13 @@ export const useMusicStore = defineStore('music', () => {
 				lyricStatus.value = 'empty'
 				return
 			}
-			const lines = payload.yrc?.trim()
-				? parseYrc(payload.yrc)
-				: parseLrcWithWords(payload.lyric ?? '', payload.tlyric)
+			const yrcLines = payload.yrc?.trim() ? parseYrc(payload.yrc) : null
+			const baseLines = yrcLines ?? parseLrcWithWords(payload.lyric ?? '')
+			// YRC 路径也要把翻译/罗马音贴回来；然后裁掉作词作曲等非歌词行
+			const withSidecars = yrcLines
+				? attachSidecars(yrcLines, payload.tlyric, payload.romalrc)
+				: attachSidecars(baseLines, payload.tlyric, payload.romalrc)
+			const lines = filterCreditLines(withSidecars)
 			if (seq !== lrcFetchSeq)
 				return
 			lyricCache.set(song.id, { lines, effects: analyzeLyricEffects(lines) })
@@ -462,6 +530,7 @@ export const useMusicStore = defineStore('music', () => {
 		playing.value = false
 		pendingSeek = startAt
 		loadLyrics(song)
+		void loadSongDetail(song)
 		el.src = audioUrl(song)
 		el.load()
 		updateMediaSession()
@@ -756,6 +825,7 @@ export const useMusicStore = defineStore('music', () => {
 		loadPlaylist,
 		playAt,
 		playSongById,
+		loadSongDetail,
 		prepareSongById,
 		play,
 		pause,

@@ -53,12 +53,11 @@ function pick(index: number) {
 		<span class="panel-grab" aria-hidden="true" />
 
 		<header class="playlist-head">
-			<p class="head-title">
+			<p class="head-brand" aria-hidden="true">
 				<Icon name="tabler:playlist" />
-				<span>播放列表</span>
 				<span v-if="songs.length" class="head-count">{{ songs.length }}</span>
 			</p>
-			<button ref="closeBtn" type="button" class="head-close" aria-label="关闭播放列表" @click="emit('close')">
+			<button ref="closeBtn" type="button" class="head-close" title="关闭播放列表" aria-label="关闭播放列表" @click="emit('close')">
 				<Icon name="tabler:x" />
 			</button>
 		</header>
@@ -99,10 +98,6 @@ function pick(index: number) {
 				重试
 			</button>
 		</div>
-
-		<footer class="playlist-foot">
-			<span>{{ songs.length ? `${songs.length} 首歌曲 · 点击直接播放` : 'Meting · 网易云' }}</span>
-		</footer>
 	</aside>
 </Transition>
 </template>
@@ -143,14 +138,11 @@ function pick(index: number) {
 	padding: 1.1rem 1.1rem 0.8rem;
 }
 
-.head-title {
+.head-brand {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
-	font-size: 0.95rem;
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	color: var(--stage-ink, #F7F8FF);
+	gap: 0.4rem;
+	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
 
 	.iconify {
 		font-size: 1.2rem;
@@ -193,7 +185,7 @@ function pick(index: number) {
 	flex: 1;
 	overflow-y: auto;
 	min-height: 0;
-	padding: 0.2rem 0.6rem 0.6rem;
+	padding: 0.2rem 0.6rem calc(0.9rem + env(safe-area-inset-bottom));
 	overscroll-behavior: contain;
 }
 
@@ -349,13 +341,6 @@ function pick(index: number) {
 		outline: 2px solid var(--stage-accent, #A8C0FF);
 		outline-offset: 2px;
 	}
-}
-
-.playlist-foot {
-	padding: 0.75rem 1.1rem calc(0.9rem + env(safe-area-inset-bottom));
-	border-top: 1px solid rgb(255 255 255 / 8%);
-	font-size: 0.72rem;
-	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
 }
 
 .playlist-mask-enter-active,

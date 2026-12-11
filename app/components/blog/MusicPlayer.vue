@@ -3,8 +3,9 @@
  * 全局音乐播放器（悬浮胶囊 + 展开面板），只是 useMusicStore() 的一层视图：
  * - 音频元素、歌单、歌词、时间、设置全部由 app/stores/music.ts 持有，
  *   与 /music 沉浸式页面共用同一个 audio，避免两个音源互相打架；
- * - 胶囊：旋转封面 + 卡拉OK歌词条 + 倒计时点 + 播放键，窄屏隐藏歌词、封面外圈显示进度环；
- * - 收起左侧栏后胶囊滑到右下角停靠，左右侧栏都收起时强制收起歌词条变成小胶囊；
+ * - 胶囊：旋转封面 + 卡拉OK歌词条 + 倒计时点 + 播放键，小胶囊形态（歌词条收起 / 窄屏）
+ *   用封面外圈的圆环显示播放进度，底部细线淡出；
+ * - 收起左侧栏后胶囊先向左滑出视口、再从右侧滑入停靠在右下角，左右侧栏都收起时强制收起歌词条变成小胶囊；
  * - 面板：交给 MusicPanel 渲染，内部再拆 MusicPlaylist / MusicMoreMenu；
  * - 高频进度直接绑 store.progress（约 4Hz），由 CSS 过渡补平；逐字填充交给 CSS 动画，不逐帧改 DOM。
  */
@@ -16,12 +17,13 @@ const route = useRoute()
 const colorMode = useColorMode()
 const musicStore = useMusicStore()
 const layoutStore = useLayoutStore()
-const { sidebarCollapsed, asideCollapsed } = storeToRefs(layoutStore)
+const { sidebarCollapsed, asideCollapsed, collapseReady } = storeToRefs(layoutStore)
 
 const {
 	currentSong,
 	currentLine,
 	playing,
+	lrcLines,
 	lyricStatus,
 	settings,
 	status: playerStatus,
@@ -46,7 +48,7 @@ const isMusicPage = computed(() => route.path === '/music')
 
 // ---------- 停靠：左栏收起时滑到右下角 ----------
 
-/** 胶囊实时宽度：停靠位置 = 视口宽 - 胶囊宽 - 右侧留白，交给 CSS 变量参与 left 过渡 */
+/** 胶囊实时宽度：停靠位置 = 视口宽 - 胶囊宽 - 右侧留白 */
 const capsuleWidth = ref(0)
 /** 首帧恢复折叠状态时先不播放滑动动画，避免刷新页面时胶囊横穿屏幕 */
 const dockReady = ref(false)
@@ -57,11 +59,79 @@ const docked = computed(() => sidebarCollapsed.value && capsuleWidth.value > 0)
 const stripForcedHidden = computed(() => sidebarCollapsed.value && asideCollapsed.value)
 const stripVisible = computed(() => settings.value.capsuleLyric && !stripForcedHidden.value)
 
+// ---------- 两段式停靠动画：先朝离开的一侧滑出，换位后再从另一侧滑入 ----------
+
+const DOCK_EXIT_MS = 220
+const DOCK_ENTER_MS = 420
+
+/** 真正生效的停靠位置：只有动画中点（胶囊不可见）才切换，避免横穿屏幕 */
+const posDocked = ref(false)
+/** idle 静止 / exit 正在滑出 / enter 正在滑入 */
+const dockPhase = ref<'idle' | 'exit' | 'enter'>('idle')
+/** 本轮动画的目标方向（true = 停靠到右下角），决定滑出 / 滑入的边 */
+const dockMovingTo = ref(false)
+/** 动画途中再次切换时先记下最新目标，等本轮结束再补一段，避免来回瞬移 */
+let dockPending: boolean | null = null
+let dockExitTimer: ReturnType<typeof setTimeout> | undefined
+let dockEnterTimer: ReturnType<typeof setTimeout> | undefined
+
+const prefersReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+
+function clearDockTimers() {
+	clearTimeout(dockExitTimer)
+	clearTimeout(dockEnterTimer)
+}
+
+/** 播放两段式停靠动画；首次恢复 / 减少动效时直接落位 */
+function playDockTransition(target: boolean) {
+	if (target === posDocked.value && dockPhase.value === 'idle')
+		return
+	// 还在动画中：记下目标，等这一轮滑入结束后再补，避免中途瞬移
+	if (dockPhase.value !== 'idle') {
+		dockPending = target
+		return
+	}
+	if (!dockReady.value || prefersReducedMotion.value) {
+		posDocked.value = target
+		return
+	}
+	dockMovingTo.value = target
+	dockPhase.value = 'exit'
+	dockExitTimer = setTimeout(() => {
+		// 中点：胶囊已滑出视口，此时才切换 left / bottom 与侧栏让位
+		posDocked.value = target
+		dockPhase.value = 'enter'
+		dockEnterTimer = setTimeout(() => {
+			dockPhase.value = 'idle'
+			const next = dockPending
+			dockPending = null
+			if (next !== null && next !== posDocked.value)
+				playDockTransition(next)
+		}, DOCK_ENTER_MS + 40)
+	}, DOCK_EXIT_MS)
+}
+
+// 胶囊宽度量到、折叠状态也恢复完成后，才开启停靠动画，避免刷新时先滑一段
+watch([collapseReady, capsuleWidth], ([ready, width]) => {
+	if (dockReady.value || !ready || !width)
+		return
+	requestAnimationFrame(() => {
+		dockReady.value = true
+		posDocked.value = docked.value
+	})
+})
+
+// 停靠方向变化：面板先收起，滑动动画交给 playDockTransition
+watch(docked, (target) => {
+	closePanel()
+	playDockTransition(target)
+})
+
 // 停靠右侧栏时给 aside 底部留出位置，避免胶囊盖住侧栏最后一个 widget
 watchEffect(() => {
 	if (typeof document === 'undefined')
 		return
-	document.documentElement.classList.toggle('music-docked', docked.value && dockReady.value)
+	document.documentElement.classList.toggle('music-docked', posDocked.value && dockReady.value)
 })
 
 /** 面板定位/缩放锚点随停靠方向翻转 */
@@ -82,8 +152,17 @@ const stripBox = useTemplateRef<HTMLSpanElement>('strip-box')
 const stripLine = useTemplateRef<HTMLSpanElement>('strip-line')
 const stripTrans = useTemplateRef<HTMLSpanElement>('strip-trans')
 
-/** 封面环形进度：窄屏下替代胶囊底部细线 */
-const ringOffset = computed(() => RING_CIRCUMFERENCE * (1 - Math.min(1, Math.max(0, musicStore.progress))))
+/** 窄屏（与 $breakpoint-widescreen 一致）没有歌词条，环形进度常显 */
+const compactViewport = useMediaQuery('(max-width: 1080px)')
+/** 小胶囊形态（歌词条收起 / 左右栏都收起 / 窄屏）用封面外圈圆环显示进度 */
+const ringVisible = computed(() => !stripVisible.value || compactViewport.value)
+/** 圆环进度：不可见时回到满圆，重新出现时从满圆扫到当前进度（反向收起） */
+const ringOffset = computed(() => {
+	if (!ringVisible.value)
+		return RING_CIRCUMFERENCE
+	const ratio = Math.min(1, Math.max(0, musicStore.progress))
+	return RING_CIRCUMFERENCE * (1 - ratio)
+})
 
 /** 胶囊底色复用封面做模糊底，切歌时自动换色 */
 const capsuleArtStyle = computed(() => {
@@ -99,7 +178,12 @@ const stripHint = computed(() => {
 			return '歌单加载中…'
 		return '来点音乐吧'
 	}
-	return lyricStatus.value === 'loading' ? '歌词加载中…' : '暂无歌词'
+	if (lyricStatus.value === 'loading')
+		return '歌词加载中…'
+	if (!lrcLines.value.length)
+		return '纯音乐也动人'
+	// 前奏/间奏：不显示“暂无歌词”，交给卡拉OK倒计时点提示
+	return ''
 })
 
 // ---------- 面板开关 ----------
@@ -246,14 +330,11 @@ onMounted(() => {
 		void musicStore.init()
 	document.addEventListener('keydown', onKeydown)
 	document.addEventListener('pointerdown', onPointerDown)
-	// 等折叠状态与胶囊宽度都量好后再开启停靠过渡，避免刷新时胶囊横穿屏幕
-	requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => {
-		dockReady.value = true
-	})))
 })
 
 onBeforeUnmount(() => {
 	document.documentElement.classList.remove('music-docked')
+	clearDockTimers()
 	stripObserver?.disconnect()
 	capsuleObserver?.disconnect()
 	document.removeEventListener('keydown', onKeydown)
@@ -279,8 +360,13 @@ watch(() => route.fullPath, () => closePanel())
 	class="music-player"
 	:class="{
 		expanded,
-		docked,
+		'docked': posDocked,
 		'dock-ready': dockReady,
+		'dock-animating': dockPhase !== 'idle',
+		'dock-exit-left': dockPhase === 'exit' && dockMovingTo,
+		'dock-exit-right': dockPhase === 'exit' && !dockMovingTo,
+		'dock-enter-right': dockPhase === 'enter' && dockMovingTo,
+		'dock-enter-left': dockPhase === 'enter' && !dockMovingTo,
 		'hdr-on': hdrActive,
 		'lyric-hidden': !stripVisible,
 	}"
@@ -316,7 +402,7 @@ watch(() => route.fullPath, () => closePanel())
 					<Icon v-else-if="playerStatus === 'error'" name="tabler:music-off" />
 					<Icon v-else name="tabler:music" />
 				</span>
-				<!-- 窄屏：围绕封面的环形播放进度 -->
+				<!-- 小胶囊 / 窄屏：围绕封面的环形播放进度 -->
 				<svg class="cover-ring" viewBox="0 0 40 40" aria-hidden="true">
 					<circle class="cover-ring-bg" cx="20" cy="20" r="18" />
 					<circle
@@ -384,11 +470,11 @@ watch(() => route.fullPath, () => closePanel())
 	bottom: calc(min(2rem, 5%) + 5.5rem);
 	z-index: 90; // 低于弹窗层，避免盖住侧栏遮罩
 
-	// 首屏恢复折叠状态后再开启过渡，避免胶囊横穿屏幕
-	&.dock-ready {
+	// 首屏恢复折叠状态后再开启位置过渡；两段式停靠动画期间禁用，让中点换位瞬间完成
+	&.dock-ready:not(.dock-animating) {
 		transition:
-			inset-inline-start 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-			bottom 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+			inset-inline-start 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+			bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	// 左栏收起：胶囊停靠到右下角（让开右下角的 BlogPanel）
@@ -423,6 +509,57 @@ watch(() => route.fullPath, () => closePanel())
 .panel-leave-to {
 	opacity: 0;
 	transform: translateY(0.9rem) scale(0.55);
+}
+
+/* ---------- 停靠动画：朝离开的一侧滑出，中点换位，再从另一侧滑入 ---------- */
+
+.music-player.dock-animating .capsule-area {
+	will-change: transform, opacity;
+}
+
+.music-player.dock-exit-left .capsule-area {
+	animation: capsule-exit-left 0.22s cubic-bezier(0.55, 0, 1, 0.45) forwards;
+}
+
+.music-player.dock-exit-right .capsule-area {
+	animation: capsule-exit-right 0.22s cubic-bezier(0.55, 0, 1, 0.45) forwards;
+}
+
+.music-player.dock-enter-right .capsule-area {
+	animation: capsule-enter-right 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.music-player.dock-enter-left .capsule-area {
+	animation: capsule-enter-left 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+// 滑出 / 滑入都只越过最近的一侧边缘，不做横穿屏幕的长距离位移
+@keyframes capsule-exit-left {
+	to {
+		opacity: 0;
+		transform: translateX(calc(-1 * (var(--capsule-w, 20rem) + 2rem)));
+	}
+}
+
+@keyframes capsule-exit-right {
+	to {
+		opacity: 0;
+		transform: translateX(calc(var(--capsule-w, 20rem) + var(--dock-right, 1rem) + 1rem));
+	}
+}
+
+@keyframes capsule-enter-right {
+	from {
+		opacity: 0;
+		transform: translateX(calc(var(--capsule-w, 20rem) + var(--dock-right, 1rem) + 1rem));
+	}
+}
+
+@keyframes capsule-enter-left {
+	from {
+		opacity: 0;
+		transform: translateX(calc(-1 * (var(--capsule-w, 20rem) + 2rem)));
+	}
 }
 
 /* ---------- 胶囊 ---------- */
@@ -502,8 +639,12 @@ watch(() => route.fullPath, () => closePanel())
 		border-radius: 50%;
 		background-color: var(--c-bg-3);
 
+		// 动画常驻、用 play-state 暂停：暂停时停在当前角度，恢复播放从原角度继续
+		animation: music-spin 14s linear infinite;
+		animation-play-state: paused;
+
 		&.spinning {
-			animation: music-spin 14s linear infinite;
+			animation-play-state: running;
 		}
 
 		img {
@@ -520,14 +661,18 @@ watch(() => route.fullPath, () => closePanel())
 		}
 	}
 
-	// 窄屏环形进度：默认隐藏，<=1080 替代底部细线
+	// 小胶囊进度环：默认隐去，歌词条收起 / 窄屏时围绕封面显示播放进度
 	.cover-ring {
-		display: none;
 		position: absolute;
+		opacity: 0;
 		inset: 0;
 		width: 100%;
 		height: 100%;
-		transform: rotate(-90deg);
+		transform: rotate(-90deg) scale(0.72);
+		transform-origin: 50% 50%;
+		transition:
+			opacity 0.26s ease,
+			transform 0.42s cubic-bezier(0.34, 1.4, 0.5, 1);
 		pointer-events: none;
 		fill: none;
 
@@ -540,9 +685,15 @@ watch(() => route.fullPath, () => closePanel())
 			stroke: var(--c-primary);
 			stroke-width: 2.5;
 			stroke-linecap: round;
-			transition: stroke-dashoffset 0.25s linear;
+			transition: stroke-dashoffset 0.3s linear;
 		}
 	}
+}
+
+// 只剩小胶囊（歌词条收起 / 左右栏都收起）时：圆环缩放淡入，底部细线同步淡出
+.music-player.lyric-hidden .capsule-cover .cover-ring {
+	opacity: 1;
+	transform: rotate(-90deg) scale(1);
 }
 
 .capsule-play {
@@ -678,6 +829,10 @@ watch(() => route.fullPath, () => closePanel())
 	margin-top: 4px;
 	border-radius: 1rem;
 	background-color: var(--c-bg-soft);
+	transform-origin: inline-start;
+	transition:
+		opacity 0.24s ease,
+		transform 0.32s cubic-bezier(0.33, 1, 0.68, 1);
 
 	.capsule-progress-fill {
 		width: 100%;
@@ -687,6 +842,13 @@ watch(() => route.fullPath, () => closePanel())
 		transform-origin: inline-start;
 		transition: transform 0.3s linear;
 	}
+}
+
+// 小胶囊形态：底部细线淡出收起，进度交给封面外圈圆环
+.music-player.lyric-hidden .capsule-progress {
+	opacity: 0;
+	transform: scaleX(0.4);
+	pointer-events: none;
 }
 
 @keyframes music-spin {
@@ -712,11 +874,19 @@ watch(() => route.fullPath, () => closePanel())
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.cover-disc.spinning {
+	.cover-disc {
 		animation: none;
 	}
 
-	.music-player.dock-ready {
+	.music-player.dock-ready:not(.dock-animating) {
+		transition: none;
+	}
+
+	.cover-ring {
+		transition: none;
+	}
+
+	.cover-ring-fill {
 		transition: none;
 	}
 
@@ -728,6 +898,10 @@ watch(() => route.fullPath, () => closePanel())
 	.panel-enter-from,
 	.panel-leave-to {
 		transform: none;
+	}
+
+	.capsule-progress {
+		transition: none;
 	}
 
 	.capsule-progress-fill {
@@ -759,13 +933,14 @@ watch(() => route.fullPath, () => closePanel())
 		display: none;
 	}
 
-	// 底部细线进度换成封面外圈的环形进度
+	// 底部细线进度隐藏，改为封面外圈常显的环形进度
 	.capsule-progress {
 		display: none;
 	}
 
-	.capsule-cover .cover-ring {
-		display: block;
+	.music-player .capsule-cover .cover-ring {
+		opacity: 1;
+		transform: rotate(-90deg) scale(1);
 	}
 }
 

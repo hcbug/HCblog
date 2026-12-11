@@ -1,23 +1,20 @@
 <script setup lang="ts">
 /**
  * 播放页底部控制条：进度拖拽 + 传输键 + 音量。
- * 自动播放被浏览器拦截时，播放键自带脉冲光环与「点按开始播放」提示，点一下即开始；
- * 音频元信息没拿到（duration === 0）时，点按播放键会就地重新载入当前歌曲。
+ * 自动播放被浏览器拦截时，播放键自带脉冲光环（不写字），点一下即开始；
+ * 音频元信息没拿到（duration === 0）时，播放键换成警示图标，点一下就地重新载入当前歌曲。
  * 工具入口不在这里：由页面顶栏右侧的「工具」按钮打开。
  */
 import { formatMusicTime } from '~/stores/music'
 
 const props = withDefaults(defineProps<{
-	/** 自动播放被拦截：播放键脉冲提示「点按开始播放」 */
+	/** 自动播放被拦截：播放键脉冲提示 */
 	needsGesture?: boolean
 	/** 音频元信息加载失败（duration === 0）：点播放键重试 */
 	audioFailed?: boolean
-	/** 封面栏被收起时，控制簇居中放宽 */
-	coverHidden?: boolean
 }>(), {
 	needsGesture: false,
 	audioFailed: false,
-	coverHidden: false,
 })
 
 const emit = defineEmits<{
@@ -43,20 +40,21 @@ const MODE_META = {
 const modeMeta = computed(() => MODE_META[mode.value] ?? MODE_META.list)
 const modeTitle = computed(() => `播放模式：${modeMeta.value.label}`)
 
-/** 是否该把「点按开始播放」作为播放键的补充说明 */
-const showGestureHint = computed(() => props.needsGesture && !playing.value)
-const showAudioHint = computed(() => props.audioFailed && !playing.value)
-const playDescription = computed(() => {
-	if (showAudioHint.value)
-		return 'stage-audio-note'
-	if (showGestureHint.value)
-		return 'stage-gesture-hint'
-	return undefined
+const showGestureHalo = computed(() => !playing.value && !!store.currentSong && props.needsGesture)
+const showAudioFailed = computed(() => !playing.value && props.audioFailed)
+const playAria = computed(() => {
+	if (showAudioFailed.value)
+		return '音频没准备好，点按重试'
+	if (showGestureHalo.value)
+		return '点按开始播放'
+	return playing.value ? '暂停' : '播放'
 })
-const playTitle = computed(() => showGestureHint.value ? '点按开始播放' : playing.value ? '暂停' : '播放')
+const playTitle = computed(() => playing.value ? '暂停' : '播放')
 const playIcon = computed(() => {
 	if (retrying.value)
 		return 'tabler:loader-2'
+	if (showAudioFailed.value)
+		return 'tabler:alert-triangle'
 	return playing.value ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'
 })
 
@@ -187,11 +185,12 @@ function openPlaylist() {
 </script>
 
 <template>
-<footer class="stage-controls" :class="{ 'is-wide': coverHidden }">
+<footer class="stage-controls">
 	<div class="controls-inner">
 		<div class="controls-main">
 			<div class="controls-cluster">
 				<div class="progress-block">
+					<span class="time-label current" :class="{ previewing: previewRatio !== null }">{{ currentLabel }}</span>
 					<div
 						ref="track"
 						class="progress-track"
@@ -213,10 +212,7 @@ function openPlaylist() {
 						<span class="progress-fill" :style="{ transform: `scaleX(${ratio})` }" aria-hidden="true" />
 						<span class="progress-thumb" :style="{ insetInlineStart: `${ratio * 100}%` }" aria-hidden="true" />
 					</div>
-					<div class="progress-meta">
-						<span class="time-label">{{ currentLabel }}</span>
-						<span class="time-label">{{ durationLabel }}</span>
-					</div>
+					<span class="time-label total">{{ durationLabel }}</span>
 				</div>
 
 				<div class="transport">
@@ -230,22 +226,13 @@ function openPlaylist() {
 						<button
 							type="button"
 							class="transport-btn play-btn"
-							:class="{ 'needs-gesture': showGestureHint, 'is-retrying': retrying }"
+							:class="{ 'needs-gesture': showGestureHalo, 'is-retrying': retrying, 'is-failed': showAudioFailed }"
 							:title="playTitle"
-							:aria-label="playing ? '暂停' : '播放'"
-							:aria-describedby="playDescription"
+							:aria-label="playAria"
 							@click="onPlayClick"
 						>
 							<Icon :name="playIcon" />
 						</button>
-						<p v-if="showAudioHint" id="stage-audio-note" class="play-hint is-warning" role="status">
-							<Icon class="hint-icon" name="tabler:alert-triangle" />
-							<span>音频没准备好 · 点按重试</span>
-						</p>
-						<p v-else-if="showGestureHint" id="stage-gesture-hint" class="play-hint" role="status">
-							<span class="hint-dot" aria-hidden="true" />
-							<span>点按开始播放</span>
-						</p>
 					</div>
 					<button type="button" class="transport-btn" title="下一首" aria-label="下一首" @click="store.stepNext()">
 						<Icon name="tabler:player-skip-forward-filled" />
@@ -255,7 +242,6 @@ function openPlaylist() {
 					</button>
 				</div>
 			</div>
-			<div class="controls-spacer" aria-hidden="true" />
 		</div>
 
 		<div class="utility">
@@ -297,42 +283,52 @@ function openPlaylist() {
 
 .controls-inner {
 	width: 100%;
+	max-width: 84rem;
+	margin-inline: auto;
 }
 
 .controls-main {
-	display: grid;
-	grid-template-columns: var(--stage-cover-col, clamp(17.5rem, 27vw, 25rem)) minmax(0, 1fr);
-	gap: var(--stage-gap, clamp(2rem, 5vw, 5rem));
+	width: 100%;
 }
 
 .controls-cluster {
 	display: flex;
 	flex-direction: column;
 	gap: clamp(0.7rem, 1.4vh, 1.1rem);
-	min-width: 0;
-}
-
-.controls-spacer {
-	min-width: 0;
-}
-
-// 封面收起时，控制簇居中放宽
-.stage-controls.is-wide .controls-main {
-	grid-template-columns: minmax(0, 1fr);
-}
-
-.stage-controls.is-wide .controls-cluster {
 	width: 100%;
-	max-width: 32rem;
-	margin-inline: auto;
+	min-width: 0;
 }
 
-// ---------- 进度条 ----------
+// ---------- 进度条：时间在两侧，轨道居中拉满 ----------
 
 .progress-block {
-	display: flex;
-	flex-direction: column;
-	gap: 0.35rem;
+	display: grid;
+	grid-template-columns: 2.9rem minmax(0, 1fr) 2.9rem;
+	align-items: center;
+	gap: clamp(0.5rem, 1.2vw, 1rem);
+}
+
+.time-label {
+	font-size: 0.76rem;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.04em;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+	user-select: none;
+
+	&.current {
+		text-align: end;
+		color: var(--stage-ink-2, rgb(233 236 255 / 74%));
+		transition: color 0.2s;
+	}
+
+	&.current.previewing {
+		color: var(--stage-accent, #A8C0FF);
+	}
+
+	&.total {
+		text-align: start;
+	}
 }
 
 .progress-track {
@@ -354,12 +350,12 @@ function openPlaylist() {
 .progress-fill {
 	position: absolute;
 	inset-inline: 0;
-	height: 0.3rem;
+	height: 0.32rem;
 	border-radius: 1rem;
 }
 
 .progress-rail {
-	background: rgb(255 255 255 / 22%);
+	background: rgb(255 255 255 / 18%);
 }
 
 .progress-fill {
@@ -389,24 +385,14 @@ function openPlaylist() {
 	transform: translate(-50%, -50%) scale(1);
 }
 
-.progress-meta {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding-inline: 0.1rem;
-	font-size: 0.72rem;
-	font-variant-numeric: tabular-nums;
-	letter-spacing: 0.02em;
-	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
-}
-
 // ---------- 传输键 ----------
 
 .transport {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
+	justify-content: center;
+	gap: clamp(0.9rem, 4.2vw, 2.6rem);
+	width: 100%;
 }
 
 .transport-btn {
@@ -478,6 +464,11 @@ function openPlaylist() {
 		}
 	}
 
+	&.is-failed {
+		background: rgb(243 198 143 / 92%);
+		color: #2A1B08;
+	}
+
 	&.is-retrying {
 		cursor: progress;
 
@@ -487,7 +478,7 @@ function openPlaylist() {
 	}
 }
 
-// ---------- 工具行（左侧音量 + 右侧轻提示） ----------
+// ---------- 工具行（音量） ----------
 
 .utility {
 	display: flex;
@@ -604,45 +595,6 @@ function openPlaylist() {
 	position: relative;
 }
 
-.play-hint {
-	display: flex;
-	align-items: center;
-	gap: 0.4rem;
-	position: absolute;
-	inset-block-start: calc(100% + 0.55rem);
-	inset-inline-start: 50%;
-	padding: 0.24em 0.72em;
-	border: 1px solid rgb(168 192 255 / 26%);
-	border-radius: 2em;
-	box-shadow: 0 0.5rem 1.4rem rgb(3 5 14 / 46%);
-	background: rgb(12 16 30 / 92%);
-	font-size: 0.68rem;
-	letter-spacing: 0.05em;
-	white-space: nowrap;
-	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
-	transform: translateX(-50%);
-	pointer-events: none;
-	z-index: 4;
-
-	&.is-warning {
-		border-color: rgb(243 198 143 / 28%);
-		color: #F3C68F;
-
-		.hint-icon {
-			font-size: 0.88rem;
-		}
-	}
-}
-
-.hint-dot {
-	width: 0.4rem;
-	height: 0.4rem;
-	border-radius: 50%;
-	box-shadow: 0 0 0.6rem rgb(168 192 255 / 85%);
-	background: var(--stage-accent, #A8C0FF);
-	animation: hint-breathe 1.8s ease-in-out infinite;
-}
-
 @keyframes play-halo {
 	0% {
 		opacity: 0.75;
@@ -662,37 +614,15 @@ function openPlaylist() {
 	}
 }
 
-@keyframes hint-breathe {
-	0%,
-	100% {
-		opacity: 0.55;
-		transform: scale(0.85);
-	}
-
-	50% {
-		opacity: 1;
-		transform: scale(1);
-	}
-}
-
 @media (max-width: $breakpoint-mobile) {
 	.stage-controls {
 		padding: 0.15rem 1.05rem calc(0.7rem + env(safe-area-inset-bottom));
 		background: linear-gradient(to top, rgb(5 7 16 / 94%) 18%, rgb(5 7 16 / 56%) 68%, rgb(5 7 16 / 0%) 100%);
 	}
 
-	.controls-main {
-		display: block;
-	}
-
-	.controls-spacer {
-		display: none;
-	}
-
-	.controls-cluster,
-	.stage-controls.is-wide .controls-cluster {
-		width: 100%;
-		max-width: none;
+	.progress-block {
+		grid-template-columns: 2.6rem minmax(0, 1fr) 2.6rem;
+		gap: 0.5rem;
 	}
 
 	.progress-track {
@@ -704,12 +634,12 @@ function openPlaylist() {
 		height: 0.26rem;
 	}
 
-	.progress-meta {
-		font-size: 0.68rem;
+	.time-label {
+		font-size: 0.7rem;
 	}
 
 	.transport {
-		gap: 0.15rem;
+		gap: clamp(0.7rem, 7vw, 1.7rem);
 	}
 
 	.transport-btn {
@@ -737,30 +667,18 @@ function openPlaylist() {
 		width: 4.2rem;
 		height: 2.5rem;
 	}
-
-	.play-hint {
-		font-size: 0.64rem;
-	}
-}
-
-@media (max-width: $breakpoint-phone) {
-	.play-hint span:last-child {
-		overflow: hidden;
-		max-width: 9rem;
-		text-overflow: ellipsis;
-	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.progress-fill,
 	.progress-thumb,
 	.transport-btn,
-	.ghost-btn {
+	.ghost-btn,
+	.time-label {
 		transition: none;
 	}
 
 	.play-btn.needs-gesture::after,
-	.hint-dot,
 	.play-btn.is-retrying .iconify {
 		animation: none;
 	}

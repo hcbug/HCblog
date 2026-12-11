@@ -220,10 +220,12 @@ function toggleCapsuleLyric() {
 		</div>
 		<div class="now-meta">
 			<p class="now-name" :title="titleText">
-				{{ titleText }}
+				<BlogMusicMarquee :text="titleText" :speed="30" />
 			</p>
 			<div class="now-sub">
-				<span class="now-artist" :title="artistText">{{ artistText }}</span>
+				<span class="now-artist" :title="artistText">
+					<BlogMusicMarquee :text="artistText" :speed="24" />
+				</span>
 				<BlogMusicCountdownDots />
 			</div>
 		</div>
@@ -467,13 +469,13 @@ function toggleCapsuleLyric() {
 	padding-top: 0.12rem;
 }
 
+// 歌名/歌手交给 <BlogMusicMarquee>：超长时缓慢横向滚动，不再省略号截断
 .now-name {
 	overflow: hidden;
+	min-width: 0;
 	font-size: 0.95rem;
 	font-weight: 650;
 	line-height: 1.3;
-	white-space: nowrap;
-	text-overflow: ellipsis;
 	text-shadow: 0 1px 0.6rem var(--c-bg-a80);
 	color: var(--c-text-1);
 }
@@ -487,10 +489,11 @@ function toggleCapsuleLyric() {
 }
 
 .now-artist {
+	flex: 1 1 auto;
 	overflow: hidden;
+	min-width: 0;
 	font-size: 0.76rem;
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	line-height: 1.45;
 	color: var(--c-text-2);
 }
 

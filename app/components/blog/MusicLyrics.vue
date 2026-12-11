@@ -288,6 +288,7 @@ onBeforeUnmount(() => {
 				</template>
 				<template v-else>{{ line.text }}</template>
 			</span>
+			<span v-if="line.roma" class="lyric-roma">{{ line.roma }}</span>
 			<span v-if="translate && line.trans" class="lyric-trans">{{ line.trans }}</span>
 		</p>
 	</div>
@@ -317,9 +318,10 @@ onBeforeUnmount(() => {
 	--line-opacity: 0.34;
 	--word-base: var(--c-text-2);
 
+	position: relative;
 	opacity: var(--line-opacity);
 	margin: 0.2em 0;
-	padding: 0.28em 0.6em;
+	padding: 0.28em 0.6em 0.28em 1em;
 	border-radius: 0.7em;
 	font-size: 1.06em;
 	line-height: 1.5;
@@ -330,9 +332,23 @@ onBeforeUnmount(() => {
 	transition:
 		opacity 0.35s ease,
 		transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-		color 0.3s ease,
-		filter 0.35s ease;
+		color 0.3s ease;
 	cursor: pointer;
+
+	// 行首的彩色小竖条：按情绪换色，唱到时拉长
+	&::before {
+		content: "";
+		position: absolute;
+		opacity: var(--line-bar-opacity, 0.26);
+		inset-block: 0.3em;
+		inset-inline-start: 0.28em;
+		width: 3px;
+		border-radius: 2px;
+		background: linear-gradient(to bottom, var(--line-accent, var(--c-primary)), transparent);
+		transform: scaleY(0.72);
+		transform-origin: top center;
+		transition: opacity 0.3s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+	}
 
 	&:hover {
 		opacity: 0.85;
@@ -379,6 +395,22 @@ onBeforeUnmount(() => {
 		}
 	}
 
+	.lyric-roma {
+		display: block;
+		opacity: 0.72;
+		margin-top: 0.06em;
+		font-family: var(--font-monospace, ui-monospace, monospace);
+		font-size: 0.6em;
+		letter-spacing: 0.08em;
+		line-height: 1.45;
+		color: var(--c-text-3);
+		transition: color 0.3s, opacity 0.3s;
+	}
+
+	&.active .lyric-roma {
+		opacity: 0.92;
+	}
+
 	.lyric-trans {
 		display: block;
 		margin-top: 0.1em;
@@ -395,15 +427,21 @@ onBeforeUnmount(() => {
 	.lyric-line.is-whisper {
 		--line-scale: 0.96;
 		--line-opacity: 0.2;
+		--line-accent: var(--c-text-3);
 
 		font-size: 0.96em;
 
 		&.active {
-			--line-scale: 0.99;
-			--line-opacity: 0.68;
+			--line-scale: 1;
+			--line-opacity: 0.86;
 
 			font-weight: 500;
+			color: var(--c-text-1);
 		}
+	}
+
+	.lyric-line.is-emphasis {
+		--line-accent: var(--c-accent, #7FD7FF);
 	}
 
 	.lyric-line.is-emphasis.active {
@@ -414,6 +452,7 @@ onBeforeUnmount(() => {
 
 	.lyric-line.is-spot {
 		--line-opacity: 0.38;
+		--line-accent: var(--c-primary);
 
 		&.active {
 			--line-scale: 1.14;
@@ -477,9 +516,19 @@ onBeforeUnmount(() => {
 
 	.lyric-line {
 		margin: 0.12em 0;
-		padding: 0.2em 0.4em;
+		padding: 0.2em 0.4em 0.2em 0.85em;
 		font-size: 0.94em;
 		line-height: 1.45;
+
+		&::before {
+			inset-inline-start: 0.24em;
+			width: 2px;
+		}
+	}
+
+	.lyric-roma {
+		font-size: 0.56em;
+		letter-spacing: 0.05em;
 	}
 
 	.lyric-line.is-spot.active {
@@ -523,19 +572,16 @@ onBeforeUnmount(() => {
 	0% {
 		opacity: 1;
 		transform: scale(var(--line-scale)) translateY(0);
-		filter: blur(0);
 	}
 
 	30% {
 		opacity: 0.92;
 		transform: scale(1.05) translateY(-0.06em);
-		filter: blur(0.3px);
 	}
 
 	100% {
 		opacity: 0.05;
 		transform: scale(0.92) translateY(0.16em);
-		filter: blur(2.2px);
 	}
 }
 

@@ -91,37 +91,37 @@ onBeforeUnmount(() => {
 		<span class="volume-value">{{ volumePercent }}</span>
 	</div>
 
-	<!-- 工具网格：翻译 / 歌词特效 / HDR -->
+	<!-- 工具网格：只显示图标，具体含义交给 aria-label / title，避免小浮层里塞文字 -->
 	<div class="menu-grid">
 		<button
 			class="menu-btn"
 			:class="{ active: settings.translate }"
 			:aria-pressed="settings.translate"
 			aria-label="翻译歌词"
+			:title="settings.translate ? '关闭歌词翻译' : '开启歌词翻译'"
 			@click="toggleTranslate"
 		>
 			<Icon name="tabler:language" />
-			<span>翻译</span>
 		</button>
 		<button
 			class="menu-btn"
 			:class="{ active: settings.effects }"
 			:aria-pressed="settings.effects"
 			aria-label="歌词情绪特效"
+			:title="settings.effects ? '关闭歌词情绪特效' : '开启歌词情绪特效'"
 			@click="toggleEffects"
 		>
 			<Icon name="tabler:sparkles" />
-			<span>歌词特效</span>
 		</button>
 		<button
 			class="menu-btn"
 			:class="{ active: settings.hdr && hdrSupported }"
 			:aria-pressed="settings.hdr"
 			aria-label="HDR 歌词"
+			:title="settings.hdr ? '关闭 HDR 歌词' : '开启 HDR 歌词'"
 			@click="toggleHdr"
 		>
 			<Icon name="tabler:brightness-half" />
-			<span>HDR</span>
 		</button>
 	</div>
 </div>
@@ -264,24 +264,16 @@ onBeforeUnmount(() => {
 }
 
 .menu-btn {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	gap: 0.28rem;
-	min-height: 3.4rem;
-	padding: 0.35rem 0.15rem;
+	display: grid;
+	place-items: center;
+	min-height: 2.5rem;
+	padding: 0.4rem;
 	border-radius: 0.8rem;
 	background-color: var(--c-bg-3);
-	font-size: 0.7rem;
-	line-height: 1.2;
+	font-size: 1.15rem;
 	color: var(--c-text-2);
 	transition: background-color 0.18s, color 0.18s;
 	cursor: pointer;
-
-	.iconify {
-		font-size: 1.2rem;
-	}
 
 	&:hover {
 		background-color: var(--c-bg-soft);
