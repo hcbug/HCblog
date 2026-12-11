@@ -5,6 +5,20 @@
  * - 过滤作词/作曲等非歌词行（首尾裁剪），避免它们出现在歌词舞台里
  */
 
+/** 声部对齐：主唱靠左、对唱靠右、合唱居中 */
+export type SingerAlign = 'left' | 'right' | 'center'
+
+/** 一个演唱者 / 声部（来自 TTML 的 ttm:agent） */
+export interface SingerInfo {
+	id: string
+	name?: string
+	color: string
+	align: SingerAlign
+	/** 多人合唱（group / 多 agent） */
+	isGroup?: boolean
+	members?: string[]
+}
+
 export interface WordSeg {
 	text: string
 	start: number
@@ -17,8 +31,14 @@ export interface LrcLine {
 	words: WordSeg[]
 	/** 翻译行 */
 	trans?: string
-	/** 罗马音/音译行（网易云 romalrc） */
+	/** 罗马音/音译行（网易云 romalrc 或 TTML x-roman） */
 	roma?: string
+	/** 声部（TTML 多声部解析结果） */
+	singer?: SingerInfo
+	/** 背景人声（跟随所属主唱行的小字行） */
+	background?: boolean
+	/** 背景人声所属主唱行的起始时间，用于渲染时成组对齐 */
+	bgOwnerTime?: number
 }
 
 /** 纯文本歌词行（翻译、罗马音共用） */

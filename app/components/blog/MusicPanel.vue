@@ -33,6 +33,7 @@ const {
 	progress,
 	progressLabel,
 	settings,
+	emphasizedWords,
 	volume,
 	muted,
 	status,
@@ -275,6 +276,7 @@ function toggleCapsuleLyric() {
 				:hdr="hdrActive"
 				:effects-enabled="settings.effects"
 				:translate="settings.translate"
+				:emphasized="emphasizedWords"
 				:anchor="0.5"
 				@seek="musicStore.seekTo"
 			/>

@@ -48,7 +48,11 @@ function isLyricLine(line: LrcLine): boolean {
 export function analyzeLyricEffects(lines: LrcLine[]): LyricEffect[] {
 	const norms = lines.map(line => normalize(line.text))
 	const counts = new Map<string, number>()
-	for (const text of norms) {
+	for (let i = 0; i < norms.length; i++) {
+		// 背景人声不计入副歌统计，避免「啦啦啦」被当成点题句
+		if (lines[i]?.background)
+			continue
+		const text = norms[i]!
 		if (text.length >= 2)
 			counts.set(text, (counts.get(text) ?? 0) + 1)
 	}
@@ -75,7 +79,8 @@ export function analyzeLyricEffects(lines: LrcLine[]): LyricEffect[] {
 		const text = line.text.trim()
 		const norm = norms[index] ?? ''
 
-		if (!isLyricLine(line)) {
+		if (!isLyricLine(line) || line.background) {
+			// 署名行与背景人声：只做淡淡的小字陪衬，不加情绪特效
 			return { kind: 'whisper', hdrTimes: 1.6, intensity: 0.1, dissolve: false }
 		}
 

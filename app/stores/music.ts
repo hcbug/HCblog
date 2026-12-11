@@ -14,6 +14,7 @@ import type { LrcLine } from '../utils/lyric'
 import type { LyricEffect } from '../utils/lyric-effects'
 import { attachSidecars, filterCreditLines, parseLrcWithWords, parseYrc } from '../utils/lyric'
 import { analyzeLyricEffects, DEFAULT_EFFECT } from '../utils/lyric-effects'
+import { parseTtml } from '../utils/ttml'
 
 export interface Song {
 	id: string
@@ -39,6 +40,7 @@ export interface KaraokeCountdown {
 export type PlayMode = 'list' | 'single' | 'random'
 export type PlayerStatus = 'idle' | 'loading' | 'ready' | 'error'
 export type LyricStatus = 'idle' | 'loading' | 'ready' | 'empty'
+export type LyricsSource = 'ttml' | 'yrc' | 'lrc' | 'none'
 
 export interface MusicSettings {
 	hdr: boolean
@@ -106,7 +108,13 @@ export const useMusicStore = defineStore('music', () => {
 	const lrcIndex = ref(-1)
 	const wordIndex = ref(-1)
 	const lyricStatus = ref<LyricStatus>('idle')
+	const lyricsSource = ref<LyricsSource>('none')
 	const effects = ref<LyricEffect[]>([])
+	/** AI 标出的重点词：[行号][词号] -> effect */
+	const emphasizedWords = ref<Record<number, Record<number, string>>>({})
+	/** AI 前奏导语 / 尾奏热评 */
+	const introGuide = ref('')
+	const outroComment = ref('')
 
 	const settings = ref<MusicSettings>({ ...DEFAULT_SETTINGS })
 
@@ -117,7 +125,7 @@ export const useMusicStore = defineStore('music', () => {
 	let keepPlaying = false
 	let pendingSeek = 0
 	let lrcFetchSeq = 0
-	const lyricCache = new Map<string, { lines: LrcLine[], effects: LyricEffect[] }>()
+	const lyricCache = new Map<string, { lines: LrcLine[], effects: LyricEffect[], source: LyricsSource }>()
 
 	const currentSong = computed(() => songs.value[currentIdx.value])
 	const currentLine = computed(() => lrcLines.value[lrcIndex.value])
@@ -471,10 +479,93 @@ export const useMusicStore = defineStore('music', () => {
 		}
 	}
 
+	/** AMLL TTML 逐字歌词：命中则优先升级为逐字 + 对唱/背景人声 */
+	async function fetchTtml(id: string): Promise<string | null> {
+		try {
+			return await $fetch<string>(`/api/ttml?id=${id}`, { timeout: 9000 })
+		}
+		catch {
+			return null
+		}
+	}
+
+	/** 网易云歌词 → 平台歌词行（yrc 逐字优先），附带翻译/音译并过滤署名行 */
+	function buildPlatformLines(payload: { lyric?: string, tlyric?: string, yrc?: string, romalrc?: string } | null): { lines: LrcLine[], source: LyricsSource } {
+		if (!payload)
+			return { lines: [], source: 'none' }
+		const yrc = payload.yrc?.trim()
+		if (yrc) {
+			const withSidecars = attachSidecars(parseYrc(yrc), payload.tlyric, payload.romalrc)
+			return { lines: filterCreditLines(withSidecars), source: 'yrc' }
+		}
+		if (payload.lyric?.trim()) {
+			return { lines: filterCreditLines(parseLrcWithWords(payload.lyric, payload.tlyric, payload.romalrc)), source: 'lrc' }
+		}
+		return { lines: [], source: 'none' }
+	}
+
+	/** AI 歌词特效：只挑词/选特效，不改时间轴；失败静默，未配 key 返回空 */
+	const aiPending = new Set<string>()
+	async function loadAiEffects(song: Song) {
+		if (!settings.value.effects || aiPending.has(song.id))
+			return
+		const lines = lrcLines.value
+		if (!lines.length || (lyricsSource.value !== 'ttml' && lyricsSource.value !== 'yrc'))
+			return
+		aiPending.add(song.id)
+		try {
+			const res = await $fetch<{
+				spotlight?: number[]
+				emphasized?: [number, number, string][]
+				introGuide?: string
+				outroComment?: string
+			}>('/api/lyric-ai', {
+				method: 'POST',
+				body: {
+					id: song.id,
+					title: song.name,
+					artist: song.artist,
+					lines: lines.map((line, index) => {
+						const next = lines[index + 1]
+						const last = line.words[line.words.length - 1]
+						const end = Math.max(line.time + 3, last ? last.start + last.dur : line.time + 3)
+						const dur = Math.max(0.4, Math.min(end, next?.time ?? end) - line.time)
+						return { index, text: line.text, start: line.time, dur, background: line.background }
+					}),
+				},
+				timeout: 45_000,
+			})
+			if (!res)
+				return
+			// 聚光灯：AI 标记的点题句升级为 spot
+			for (const index of res.spotlight ?? []) {
+				const line = lrcLines.value[index]
+				if (line && !line.background)
+					effects.value[index] = { kind: 'spot', hdrTimes: 16, intensity: 1, dissolve: false }
+			}
+			if (res.emphasized?.length) {
+				const map: Record<number, Record<number, string>> = {}
+				for (const [lineIndex, wordIndex, effect] of res.emphasized) {
+					if (!Number.isInteger(lineIndex) || !Number.isInteger(wordIndex) || !effect)
+						continue
+					map[lineIndex] ??= {}
+					map[lineIndex][wordIndex] = String(effect)
+				}
+				emphasizedWords.value = map
+			}
+			introGuide.value = res.introGuide ?? ''
+			outroComment.value = res.outroComment ?? ''
+		}
+		catch {}
+		finally {
+			aiPending.delete(song.id)
+		}
+	}
+
 	async function loadLyrics(song: Song) {
 		const cached = lyricCache.get(song.id)
 		if (cached) {
-			applyLyrics(cached.lines)
+			applyLyrics(cached.lines, cached.source)
 			lyricStatus.value = cached.lines.length ? 'ready' : 'empty'
 			return
 		}
@@ -485,36 +576,53 @@ export const useMusicStore = defineStore('music', () => {
 		lyricStatus.value = 'loading'
 		lrcLines.value = []
 		effects.value = []
+		lyricsSource.value = 'none'
+
+		// 1) 平台歌词先到先显示（yrc 逐字优先）
+		let payload: Awaited<ReturnType<typeof fetchLyricPayload>> = null
 		try {
-			const payload = await fetchLyricPayload(song.id)
+			payload = await fetchLyricPayload(song.id)
+		}
+		catch {}
+		if (seq !== lrcFetchSeq)
+			return
+
+		let { lines, source } = buildPlatformLines(payload)
+		if (lines.length) {
+			applyLyrics(lines, source)
+			lyricStatus.value = 'ready'
+		}
+
+		// 2) TTML 逐字歌词在后台到达后无感原地升级（含对唱/背景人声/音译）
+		try {
+			const ttml = await fetchTtml(song.id)
 			if (seq !== lrcFetchSeq)
 				return
-			if (!payload) {
-				lyricStatus.value = 'empty'
-				return
+			const parsed = ttml ? parseTtml(ttml) : null
+			if (parsed && parsed.lines.length > 0) {
+				// TTML 自带音译/翻译；缺失的翻译再拿平台 tlyric 兜底
+				const upgraded = attachSidecars(parsed.lines, payload?.tlyric, payload?.romalrc)
+				lines = upgraded
+				source = 'ttml'
+				applyLyrics(lines, source)
 			}
-			const yrcLines = payload.yrc?.trim() ? parseYrc(payload.yrc) : null
-			const baseLines = yrcLines ?? parseLrcWithWords(payload.lyric ?? '')
-			// YRC 路径也要把翻译/罗马音贴回来；然后裁掉作词作曲等非歌词行
-			const withSidecars = yrcLines
-				? attachSidecars(yrcLines, payload.tlyric, payload.romalrc)
-				: attachSidecars(baseLines, payload.tlyric, payload.romalrc)
-			const lines = filterCreditLines(withSidecars)
-			if (seq !== lrcFetchSeq)
-				return
-			lyricCache.set(song.id, { lines, effects: analyzeLyricEffects(lines) })
-			applyLyrics(lines)
-			lyricStatus.value = lines.length ? 'ready' : 'empty'
 		}
-		catch {
-			if (seq === lrcFetchSeq)
-				lyricStatus.value = 'empty'
-		}
+		catch {}
+
+		if (seq !== lrcFetchSeq)
+			return
+		if (!lines.length)
+			lyricStatus.value = 'empty'
+		lyricCache.set(song.id, { lines, effects: analyzeLyricEffects(lines), source })
+		// AI 特效在逐字歌词就绪后后台生成，逐行歌词不触发
+		if (lines.length && (source === 'ttml' || source === 'yrc'))
+			void loadAiEffects(song)
 	}
 
-	function applyLyrics(lines: LrcLine[]) {
+	function applyLyrics(lines: LrcLine[], source: LyricsSource = 'none') {
 		lrcLines.value = lines
 		effects.value = analyzeLyricEffects(lines)
+		lyricsSource.value = source
 		lrcIndex.value = -1
 		wordIndex.value = -1
 		const el = audio
@@ -809,7 +917,12 @@ export const useMusicStore = defineStore('music', () => {
 		lrcIndex,
 		wordIndex,
 		lyricStatus,
+		lyricsSource,
 		effects,
+		emphasizedWords,
+		introGuide,
+		outroComment,
+		loadAiEffects,
 		settings,
 		// getters
 		currentSong,

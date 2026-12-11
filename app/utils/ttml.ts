@@ -1,0 +1,310 @@
+/**
+ * AMLL / Apple Music 风格 TTML 逐字歌词解析器。
+ *
+ * 只读文本与时间属性，不把任何内容作为 HTML 插入页面：
+ * - `<p begin end ttm:agent="...">` 为一行，带 begin/end 的 `<span>` 为音节；
+ * - `<span ttm:role="x-translation">` 为翻译，`<span ttm:role="x-roman">` 为音译；
+ * - `<span ttm:role="x-bg">` 为背景人声（解析成独立的小字行，归属所属主唱行）；
+ * - `head` 里的 `<ttm:agent type="person|other|group">` 定义声部：person=主唱(左)、
+ *   other=对唱(右)、group/多 agent=合唱(居中)；歌手名从 amll:meta artists 依序补全。
+ */
+import type { LrcLine, SingerInfo, WordSeg } from './lyric'
+
+/** 声部调色板（参考 neo-blog / StarryPlayer 的柔和色系） */
+const SOLO_COLORS = ['#7CC7FF', '#FF8FA3', '#5BE0B4', '#FFC46B', '#B79CFF', '#67E0D0', '#FF9077', '#6A9BFF']
+const GROUP_COLOR = '#C8B6FF'
+
+export type TtmlSource = 'ttml'
+
+export interface TtmlParseResult {
+	lines: LrcLine[]
+	/** 是否逐字（TTML 通常都是逐字） */
+	wordTimed: boolean
+	/** 解析出的声部表（用于渲染歌手名胶囊等） */
+	singers: SingerInfo[]
+}
+
+/** TTML 时间：hh:mm:ss.fff / mm:ss.fff / ss.fff / 12.3s / 1234ms → 秒；无法解析返回 null */
+export function parseTtmlTime(value: string | null): number | null {
+	if (!value)
+		return null
+	const text = value.trim()
+	let seconds: number
+	if (/^\d+(?:\.\d+)?ms$/.test(text))
+		seconds = Number.parseFloat(text) / 1000
+	else if (/^\d+(?:\.\d+)?s$/.test(text))
+		seconds = Number.parseFloat(text)
+	else if (/^\d+(?::\d+){0,2}(?:\.\d+)?$/.test(text))
+		seconds = text.split(':').reduce((total, part) => total * 60 + Number.parseFloat(part), 0)
+	else
+		return null
+	if (!Number.isFinite(seconds) || seconds < 0)
+		return null
+	return Math.round(seconds * 1000) / 1000
+}
+
+/** 取带前缀属性的本地名（不同文件的 ttm:/itunes: 前缀写法不一） */
+function localAttr(el: Element, localName: string): string | null {
+	for (const attribute of Array.from(el.attributes)) {
+		const name = (attribute.localName ?? attribute.name).split(':').pop()
+		if (name === localName)
+			return attribute.value
+	}
+	return null
+}
+
+function childElements(el: Element, localName: string): Element[] {
+	return Array.from(el.getElementsByTagName('*')).filter(child => (child.localName ?? child.tagName).split(':').pop() === localName)
+}
+
+interface AgentDecl {
+	id: string
+	type: string
+	name?: string
+}
+
+function readAgents(doc: Document): { agents: AgentDecl[], artistNames: string[] } {
+	const agents: AgentDecl[] = []
+	for (const el of childElements(doc.documentElement, 'agent')) {
+		const id = localAttr(el, 'id')?.trim()
+		if (!id)
+			continue
+		const nameEls = childElements(el, 'name')
+		const full = nameEls.find(nameEl => localAttr(nameEl, 'type') === 'full') ?? nameEls[0]
+		agents.push({
+			id,
+			type: (localAttr(el, 'type') ?? 'person').trim(),
+			name: full?.textContent?.trim() || undefined,
+		})
+	}
+
+	const artistNames: string[] = []
+	for (const meta of childElements(doc.documentElement, 'meta')) {
+		if (localAttr(meta, 'key') === 'artists') {
+			const value = (localAttr(meta, 'value') ?? '').split(/[,，、/]/).map(item => item.trim()).filter(Boolean)
+			artistNames.push(...value)
+			break
+		}
+	}
+	return { agents, artistNames }
+}
+
+/** 按声明顺序给独唱声部分配歌手名（v1→第 1 位艺人，v2→第 2 位…） */
+function assignNames(agents: AgentDecl[], artistNames: string[]): AgentDecl[] {
+	let soloIndex = 0
+	return agents.map((agent) => {
+		if (agent.name || agent.type === 'group')
+			return agent
+		const name = artistNames[soloIndex]
+		soloIndex++
+		return name ? { ...agent, name } : agent
+	})
+}
+
+function isConventionalGroupId(id: string): boolean {
+	return /^v[12]000$/i.test(id)
+}
+
+function buildSingers(doc: Document): { byId: Map<string, SingerInfo>, order: string[] } {
+	const { agents, artistNames } = readAgents(doc)
+	const named = assignNames(agents, artistNames)
+
+	// 声部对齐：第一个 person 主唱，后续 other 对唱；group 合唱居中
+	const solos = named.filter(agent => agent.type !== 'group')
+	const byId = new Map<string, SingerInfo>()
+	const order: string[] = []
+
+	for (const agent of named) {
+		if (byId.has(agent.id))
+			continue
+		const soloIndex = solos.indexOf(agent)
+		if (agent.type === 'group') {
+			byId.set(agent.id, { id: agent.id, name: agent.name, color: GROUP_COLOR, align: 'center', isGroup: true })
+		}
+		else {
+			const align = soloIndex === 0 ? 'left' : 'right'
+			byId.set(agent.id, {
+				id: agent.id,
+				name: agent.name,
+				color: SOLO_COLORS[Math.max(0, soloIndex) % SOLO_COLORS.length]!,
+				align,
+			})
+		}
+		if (!order.includes(agent.id))
+			order.push(agent.id)
+	}
+	return { byId, order }
+}
+
+interface RawSeg {
+	text: string
+	start: number
+	end: number
+}
+
+interface RawContent {
+	words: RawSeg[]
+	text: string
+	trans?: string
+	roma?: string
+	bg?: RawContent
+	bgStart?: number
+	bgEnd?: number
+}
+
+/** 读取一个元素下的正文文本（跳过 x-translation / x-roman / x-bg 等角色副轨） */
+function extractBaseText(node: Node): string {
+	if (node.nodeType === 3)
+		return node.textContent ?? ''
+	if (node.nodeType !== 1)
+		return ''
+	const el = node as Element
+	if (localAttr(el, 'role'))
+		return ''
+	return Array.from(el.childNodes).map(extractBaseText).join('')
+}
+
+function readContent(el: Element): RawContent {
+	const content: RawContent = { words: [], text: '' }
+	let plain = ''
+
+	for (const node of Array.from(el.childNodes)) {
+		if (node.nodeType === 3) {
+			plain += node.textContent ?? ''
+			continue
+		}
+		if (node.nodeType !== 1)
+			continue
+		const child = node as Element
+		if ((child.localName ?? child.tagName).split(':').pop() !== 'span')
+			continue
+		const role = localAttr(child, 'role')
+		if (role === 'x-translation') {
+			content.trans ??= child.textContent?.replace(/\s+/g, ' ').trim() || undefined
+			continue
+		}
+		if (role === 'x-roman') {
+			content.roma ??= child.textContent?.replace(/\s+/g, ' ').trim() || undefined
+			continue
+		}
+		if (role === 'x-bg') {
+			content.bg = readContent(child)
+			content.bgStart = parseTtmlTime(localAttr(child, 'begin')) ?? undefined
+			content.bgEnd = parseTtmlTime(localAttr(child, 'end')) ?? undefined
+			continue
+		}
+		const start = parseTtmlTime(localAttr(child, 'begin'))
+		const end = parseTtmlTime(localAttr(child, 'end'))
+		const text = extractBaseText(child)
+		if (start == null || end == null) {
+			plain += text
+			continue
+		}
+		if (text)
+			content.words.push({ text, start, end: Math.max(start, end) })
+	}
+	content.text = plain.replace(/\s+/g, ' ').trim()
+	return content
+}
+
+function wordsToSegs(words: RawSeg[]): WordSeg[] {
+	// 词间自然空格：英文里 span 之间的空白需要补回上一个词尾
+	const segs: WordSeg[] = []
+	for (const word of words) {
+		const dur = Math.max(0.01, word.end - word.start)
+		segs.push({ text: word.text, start: word.start, dur })
+	}
+	return segs
+}
+
+function resolveAgent(agentAttr: string | null, byId: Map<string, SingerInfo>): SingerInfo | undefined {
+	const ids = (agentAttr ?? '').split(/\s+/).map(id => id.trim()).filter(Boolean)
+	if (ids.length === 0)
+		return undefined
+	// 多 agent 或 group → 合唱
+	if (ids.length > 1 || ids.some(id => byId.get(id)?.isGroup || isConventionalGroupId(id))) {
+		const first = byId.get(ids[0]!)
+		return { id: ids.join('+'), color: GROUP_COLOR, align: 'center', isGroup: true, name: first?.name }
+	}
+	return byId.get(ids[0]!)
+}
+
+/**
+ * 解析 TTML 文本为 LrcLine[]。
+ * 背景人声拆成独立行（background=true），bgOwnerTime 指向所属主唱行。
+ */
+export function parseTtml(text: string): TtmlParseResult | null {
+	if (typeof DOMParser === 'undefined')
+		return null
+	const doc = new DOMParser().parseFromString(text, 'application/xml')
+	if (doc.getElementsByTagName('parsererror').length > 0 || (doc.documentElement.localName ?? '').split(':').pop() !== 'tt')
+		return null
+
+	const { byId, order } = buildSingers(doc)
+	const lines: LrcLine[] = []
+
+	for (const p of childElements(doc.documentElement, 'p')) {
+		const pStart = parseTtmlTime(localAttr(p, 'begin'))
+		const pEnd = parseTtmlTime(localAttr(p, 'end'))
+		const content = readContent(p)
+
+		// 无音节时间：整行作为一个词
+		if (content.words.length === 0 && content.text && pStart != null && pEnd != null) {
+			content.words.push({ text: content.text, start: pStart, end: pEnd })
+		}
+		if (content.words.length === 0)
+			continue
+
+		const agentAttr = localAttr(p, 'agent') ?? localAttr(p, 'agents')
+		const singer = resolveAgent(agentAttr, byId)
+
+		const begin = pStart ?? Math.min(...content.words.map(word => word.start))
+		const end = pEnd ?? Math.max(...content.words.map(word => word.end))
+		const segs = wordsToSegs(content.words)
+		const fullText = segs.map(seg => seg.text).join('')
+
+		const mainLine: LrcLine = {
+			time: Math.round(begin * 1000) / 1000,
+			text: fullText,
+			words: segs,
+			trans: content.trans,
+			roma: content.roma,
+			...(singer && { singer }),
+		}
+		lines.push(mainLine)
+
+		// 背景人声：独立小字行，跟随所属主唱行
+		if (content.bg && (content.bg.words.length > 0 || content.bg.text)) {
+			if (content.bg.words.length === 0 && content.bg.text) {
+				const bgBegin = content.bgStart ?? begin
+				const bgEnd = content.bgEnd ?? end
+				content.bg.words.push({ text: content.bg.text, start: bgBegin, end: bgEnd })
+			}
+			const bgSegs = wordsToSegs(content.bg.words)
+			if (bgSegs.length) {
+				// 背景人声默认跟随所属主唱行的声部
+				const bgSinger = singer
+				lines.push({
+					time: Math.round(Math.min(...bgSegs.map(seg => seg.start)) * 1000) / 1000,
+					text: bgSegs.map(seg => seg.text).join(''),
+					words: bgSegs,
+					trans: content.bg.trans,
+					roma: content.bg.roma,
+					background: true,
+					bgOwnerTime: mainLine.time,
+					...(bgSinger && { singer: bgSinger }),
+				})
+			}
+		}
+	}
+
+	if (lines.length === 0)
+		return null
+
+	const wordTimed = lines.some(line => line.words.length > 1)
+	return {
+		lines,
+		wordTimed,
+		singers: order.map(id => byId.get(id)!).filter(Boolean),
+	}
+}

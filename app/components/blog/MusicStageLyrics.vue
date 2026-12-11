@@ -31,12 +31,24 @@ const emit = defineEmits<{
 	seek: [time: number]
 }>()
 
+const musicStore = useMusicStore()
+const { emphasizedWords, lyricsSource } = storeToRefs(musicStore)
+
+/** 歌词来源标签 */
+const sourceLabel = computed(() => ({
+	ttml: 'AMLL 逐字',
+	yrc: '网易云逐字',
+	lrc: '网易云逐行',
+	none: '',
+})[lyricsSource.value] ?? '')
+
 // 骨架屏的随机宽度，看起来像一行行还没亮起来的歌词
 const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 </script>
 
 <template>
 <section class="lyric-stage" aria-label="歌词">
+	<span v-if="lines.length && sourceLabel" class="lyric-source" aria-hidden="true">{{ sourceLabel }}</span>
 	<div v-if="lines.length" class="lyric-body">
 		<BlogMusicLyrics
 			:lines="lines"
@@ -46,6 +58,7 @@ const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 			:hdr="hdr"
 			:effects-enabled="effectsEnabled"
 			:translate="translate"
+			:emphasized="emphasizedWords"
 			:anchor="anchor"
 			@seek="emit('seek', $event)"
 		/>
@@ -89,6 +102,19 @@ const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 .lyric-body {
 	flex: 1;
 	min-height: 0;
+}
+
+.lyric-source {
+	position: absolute;
+	inset-block-start: 0.4rem;
+	inset-inline-end: 0.5rem;
+	padding: 0.12em 0.55em;
+	border: 1px solid var(--stage-line, rgb(255 255 255 / 12%));
+	border-radius: 1em;
+	font-size: 0.66rem;
+	letter-spacing: 0.06em;
+	color: var(--stage-ink-3, rgb(205 210 238 / 52%));
+	pointer-events: none;
 }
 
 // ---------- 加载骨架 ----------

@@ -30,12 +30,15 @@ const props = withDefaults(defineProps<{
 	anchor?: number
 	/** 小窗/面板里的紧凑排版 */
 	compact?: boolean
+	/** AI 标出的重点词：[行号][词号] -> vibrato|glow|shimmer|shatter */
+	emphasized?: Record<number, Record<number, string>>
 }>(), {
 	hdr: false,
 	effectsEnabled: true,
 	translate: true,
 	anchor: 0.46,
 	compact: false,
+	emphasized: undefined,
 })
 
 const emit = defineEmits<{
@@ -263,26 +266,36 @@ onBeforeUnmount(() => {
 			class="lyric-line"
 			:class="[
 				`is-${effects[index]?.kind ?? 'normal'}`,
+				line.singer ? `align-${line.singer.align}` : '',
 				{
-					active: index === activeIndex,
-					past: index < activeIndex,
-					burst: index === burstIndex,
+					'active': index === activeIndex,
+					'past': index < activeIndex,
+					'burst': index === burstIndex,
+					'is-bg': line.background,
 				},
 			]"
+			:style="line.singer ? { '--singer-color': line.singer.color } : undefined"
 			:data-line="index"
 			:title="`跳转到 ${formatMusicTime(line.time)}`"
 			@click="onLineClick(line.time)"
 		>
+			<span v-if="line.singer?.name && index === activeIndex" class="singer-chip">
+				<i aria-hidden="true" />
+				{{ line.singer.name }}
+			</span>
 			<span class="lyric-text">
 				<template v-if="line.words.length">
 					<span
 						v-for="(word, wi) in line.words"
 						:key="wi"
 						class="lyric-word"
-						:class="{
-							sung: index < activeIndex || (index === activeIndex && wi < wordIndex),
-							current: index === activeIndex && wi === wordIndex,
-						}"
+						:class="[
+							{
+								sung: index < activeIndex || (index === activeIndex && wi < wordIndex),
+								current: index === activeIndex && wi === wordIndex,
+							},
+							emphasized?.[index]?.[wi] ? `word-em-${emphasized[index][wi]}` : '',
+						]"
 						:style="{ '--word-dur': `${Math.max(0.12, word.dur)}s` }"
 					>{{ word.text }}</span>
 				</template>
@@ -344,7 +357,7 @@ onBeforeUnmount(() => {
 		inset-inline-start: 0.28em;
 		width: 3px;
 		border-radius: 2px;
-		background: linear-gradient(to bottom, var(--line-accent, var(--c-primary)), transparent);
+		background: linear-gradient(to bottom, var(--line-accent, var(--singer-color, var(--c-primary))), transparent);
 		transform: scaleY(0.72);
 		transform-origin: top center;
 		transition: opacity 0.3s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
@@ -354,17 +367,86 @@ onBeforeUnmount(() => {
 		opacity: 0.85;
 	}
 
+	// 对唱右对齐：竖条翻到行尾，文本右对齐
+	&.align-right {
+		padding-inline: 0.6em 1em;
+		text-align: end;
+
+		&::before {
+			inset-inline: auto 0.28em;
+		}
+	}
+
+	&.align-center {
+		padding-inline: 1em;
+		text-align: center;
+
+		&::before {
+			display: none;
+		}
+	}
+
+	// 背景人声：小字、更淡，跟随所属主唱行
+	&.is-bg {
+		--line-opacity: 0.3;
+		--line-bar-opacity: 0.12;
+
+		font-size: 0.78em;
+		line-height: 1.4;
+
+		&.active {
+			--line-opacity: 0.72;
+
+			font-weight: 500;
+		}
+	}
+
+	// 歌手名胶囊：跟随当前在唱行
+	.singer-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35em;
+		position: absolute;
+		inset-inline-start: 0.9em;
+		top: -1.05em;
+		padding: 0.12em 0.6em;
+		border: 1px solid var(--c-border);
+		border-radius: 1em;
+		background: var(--ld-bg-blur);
+		backdrop-filter: blur(0.4rem);
+		font-size: 0.68em;
+		font-weight: 500;
+		white-space: nowrap;
+		color: var(--c-text-2);
+		animation: singer-chip-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+		pointer-events: none;
+
+		i {
+			width: 0.5em;
+			height: 0.5em;
+			border-radius: 50%;
+			box-shadow: 0 0 0.4em var(--singer-color, var(--c-primary));
+			background-color: var(--singer-color, var(--c-primary));
+		}
+	}
+
 	&.active {
 		--line-scale: 1.045;
 		--line-opacity: 1;
+		--line-bar-opacity: 0.95;
 		--word-base: var(--c-text-1);
 
 		font-weight: 600;
 		color: var(--c-text);
+
+		&::before {
+			transform: scaleY(1);
+		}
 	}
 
 	&.past {
 		--line-opacity: 0.2;
+		--line-bar-opacity: 0.1;
 	}
 
 	.lyric-text {
@@ -409,6 +491,24 @@ onBeforeUnmount(() => {
 
 	&.active .lyric-roma {
 		opacity: 0.92;
+	}
+
+	// AI 重点词动效
+	.lyric-word.word-em-glow {
+		text-shadow: 0 0 0.55em var(--c-primary), 0 0 1.1em var(--c-primary-soft);
+	}
+
+	.lyric-word.word-em-vibrato {
+		animation: word-vibrato 0.16s ease-in-out infinite alternate;
+	}
+
+	.lyric-word.word-em-shimmer {
+		text-shadow: 0 0 0.5em var(--c-primary-soft), 0 0 1em var(--c-primary-soft);
+		animation: word-shimmer 1.5s ease-in-out infinite;
+	}
+
+	.lyric-word.word-em-shatter.sung {
+		animation: word-shatter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 
 	.lyric-trans {
@@ -531,12 +631,72 @@ onBeforeUnmount(() => {
 		letter-spacing: 0.05em;
 	}
 
+	.singer-chip {
+		top: -0.95em;
+		font-size: 0.62em;
+	}
+
+	.lyric-line.is-bg {
+		font-size: 0.7em;
+	}
+
 	.lyric-line.is-spot.active {
 		--line-scale: 1.07;
 	}
 
 	.lyric-trans {
 		font-size: 0.66em;
+	}
+}
+
+@keyframes singer-chip-in {
+	from {
+		opacity: 0;
+		transform: translateY(0.3em);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@keyframes word-vibrato {
+	from {
+		transform: translateY(0.04em);
+	}
+
+	to {
+		transform: translateY(-0.05em);
+	}
+}
+
+@keyframes word-shimmer {
+	0%, 100% {
+		opacity: 0.9;
+		filter: brightness(1);
+	}
+
+	50% {
+		opacity: 1;
+		filter: brightness(1.35);
+	}
+}
+
+@keyframes word-shatter {
+	0% {
+		opacity: 1;
+		transform: scale(1);
+	}
+
+	40% {
+		opacity: 0.9;
+		transform: scale(1.12);
+	}
+
+	100% {
+		opacity: 0.5;
+		transform: scale(0.96);
 	}
 }
 
