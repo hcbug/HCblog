@@ -126,6 +126,7 @@ export default defineAppConfig({
 					],
 				},
 				{ icon: 'tabler:message-2', text: '碎碎念', url: '/speaks' },
+				{ icon: 'tabler:music', text: '音乐', url: '/music' },
 				{ icon: 'tabler:planet', text: '朋友圈', url: '/fcircle' },
 				{ icon: 'tabler:link', text: '友链', url: '/link' },
 			],
