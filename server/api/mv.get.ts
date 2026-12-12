@@ -14,7 +14,10 @@ export interface MvPayload {
 	artist: string
 	cover?: string
 	duration?: number
+	/** 最高清晰度直链（兼容旧字段） */
 	url?: string
+	/** 各清晰度直链：'1080' | '720' | '480' | '240' */
+	urls?: Record<string, string>
 }
 
 const mvCache = createTtlCache<MvPayload | null>({ ttl: MV_TTL, max: 200 })
@@ -71,14 +74,22 @@ export default defineEventHandler(async (event) => {
 		if (!data?.id)
 			throw new Error('MV 不存在')
 		const brs = (data.brs ?? {}) as Record<string, string>
-		const url = brs['1080'] ?? brs['720'] ?? brs['480'] ?? brs['240']
+		// 保留全部清晰度：封面联播用 480p 省带宽，全屏放大再换 1080p / 720p
+		const urls: Record<string, string> = {}
+		for (const quality of ['1080', '720', '480', '240']) {
+			const source = brs[quality]
+			if (typeof source === 'string' && source)
+				urls[quality] = source.replace(/^http:\/\//, 'https://')
+		}
+		const url = urls['1080'] ?? urls['720'] ?? urls['480'] ?? urls['240']
 		const payload: MvPayload = {
 			mvid: String(data.id),
 			name: data.name?.trim() || '',
 			artist: data.artistName?.trim() || '',
 			cover: typeof data.cover === 'string' ? data.cover.replace(/^http:\/\//, 'https://') : undefined,
 			duration: data.duration ? data.duration / 1000 : undefined,
-			url: url ? url.replace(/^http:\/\//, 'https://') : undefined,
+			url,
+			urls,
 		}
 		mvCache.set(id, payload.url ? payload : null)
 		setHeader(event, 'Cache-Control', 'public, max-age=900')

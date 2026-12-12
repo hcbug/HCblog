@@ -57,19 +57,6 @@ function onShare() {
 		<button
 			type="button"
 			class="tools-tile"
-			:class="{ active: settings.translate }"
-			:aria-pressed="settings.translate"
-			:aria-label="`歌词翻译：${settings.translate ? '已开启' : '已关闭'}`"
-			:title="`歌词翻译：${settings.translate ? '已开启' : '已关闭'}`"
-			@click="toggleSetting('translate')"
-		>
-			<Icon name="tabler:language" />
-			<span class="tile-state" :class="{ on: settings.translate }" aria-hidden="true" />
-		</button>
-
-		<button
-			type="button"
-			class="tools-tile"
 			:class="{ active: settings.effects }"
 			:aria-pressed="settings.effects"
 			:aria-label="`歌词特效：${settings.effects ? '已开启' : '已关闭'}`"
@@ -166,7 +153,7 @@ function onShare() {
 
 .tools-grid {
 	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 0.4rem;
 }
 

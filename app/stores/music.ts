@@ -11,9 +11,9 @@
  */
 
 import type { LrcLine } from '../utils/lyric'
-import type { LyricEffect } from '../utils/lyric-effects'
+import type { LyricAnalysis, LyricEffect, WordEffects } from '../utils/lyric-effects'
 import { attachSidecars, filterCreditLines, parseLrcWithWords, parseYrc } from '../utils/lyric'
-import { analyzeLyricEffects, DEFAULT_EFFECT } from '../utils/lyric-effects'
+import { analyzeLyrics, createLineEffect, DEFAULT_EFFECT, isLineEffectKind, isWordEffectKind } from '../utils/lyric-effects'
 import { parseTtml } from '../utils/ttml'
 
 export interface Song {
@@ -111,7 +111,11 @@ export const useMusicStore = defineStore('music', () => {
 	const lyricsSource = ref<LyricsSource>('none')
 	const effects = ref<LyricEffect[]>([])
 	/** AI 标出的重点词：[行号][词号] -> effect */
-	const emphasizedWords = ref<Record<number, Record<number, string>>>({})
+	const emphasizedWords = ref<WordEffects>({})
+	/** 副歌起点：镜头推近 */
+	const pushLines = ref<number[]>([])
+	/** AI 演出结果是否已应用（歌词来源旁的 AI 徽标） */
+	const aiReady = ref(false)
 	/** AI 前奏导语 / 尾奏热评 */
 	const introGuide = ref('')
 	const outroComment = ref('')
@@ -125,7 +129,7 @@ export const useMusicStore = defineStore('music', () => {
 	let keepPlaying = false
 	let pendingSeek = 0
 	let lrcFetchSeq = 0
-	const lyricCache = new Map<string, { lines: LrcLine[], effects: LyricEffect[], source: LyricsSource }>()
+	const lyricCache = new Map<string, { lines: LrcLine[], analysis: LyricAnalysis, source: LyricsSource }>()
 
 	const currentSong = computed(() => songs.value[currentIdx.value])
 	const currentLine = computed(() => lrcLines.value[lrcIndex.value])
@@ -504,22 +508,25 @@ export const useMusicStore = defineStore('music', () => {
 		return { lines: [], source: 'none' }
 	}
 
-	/** AI 歌词特效：只挑词/选特效，不改时间轴；失败静默，未配 key 返回空 */
+	/** AI 歌词演出：只挑行号/词号/特效名，不改时间轴；失败静默，未配 key 返回空 */
 	const aiPending = new Set<string>()
 	async function loadAiEffects(song: Song) {
-		if (!settings.value.effects || aiPending.has(song.id))
+		if (!settings.value.effects || aiPending.has(song.id) || aiReady.value)
 			return
 		const lines = lrcLines.value
-		if (!lines.length || (lyricsSource.value !== 'ttml' && lyricsSource.value !== 'yrc'))
+		if (!lines.length || currentSong.value?.id !== song.id)
 			return
 		aiPending.add(song.id)
+		const seq = lrcFetchSeq
 		try {
 			const res = await $fetch<{
 				spotlight?: number[]
-				emphasized?: [number, number, string][]
+				pushAt?: number[]
+				lines?: { index: number, effect: string }[]
+				words?: { line: number, word: number, effect: string }[]
 				introGuide?: string
 				outroComment?: string
-			}>('/api/lyric-ai', {
+			} | null>('/api/lyric-ai', {
 				method: 'POST',
 				body: {
 					id: song.id,
@@ -530,31 +537,74 @@ export const useMusicStore = defineStore('music', () => {
 						const last = line.words[line.words.length - 1]
 						const end = Math.max(line.time + 3, last ? last.start + last.dur : line.time + 3)
 						const dur = Math.max(0.4, Math.min(end, next?.time ?? end) - line.time)
-						return { index, text: line.text, start: line.time, dur, background: line.background }
+						return {
+							index,
+							text: line.text,
+							start: line.time,
+							dur,
+							background: line.background,
+							words: line.words.length
+								? line.words.map(word => ({ t: word.text, d: word.dur }))
+								: undefined,
+						}
 					}),
 				},
-				timeout: 45_000,
+				timeout: 60_000,
 			})
-			if (!res)
+			// 换歌 / 歌词版本变了就丢弃迟到的结果
+			if (!res || seq !== lrcFetchSeq || currentSong.value?.id !== song.id)
 				return
-			// 聚光灯：AI 标记的点题句升级为 spot
+
+			const nextEffects = effects.value.slice()
+			for (const item of res.lines ?? []) {
+				const index = Number(item?.index)
+				const line = lrcLines.value[index]
+				if (!line || line.background || !isLineEffectKind(item?.effect))
+					continue
+				if (nextEffects[index]?.kind === 'spot')
+					continue
+				nextEffects[index] = createLineEffect(item.effect)
+			}
+			// 聚光灯优先级最高：AI 认出的点题句盖掉普通情绪标签
 			for (const index of res.spotlight ?? []) {
 				const line = lrcLines.value[index]
 				if (line && !line.background)
-					effects.value[index] = { kind: 'spot', hdrTimes: 16, intensity: 1, dissolve: false }
+					nextEffects[index] = createLineEffect('spot')
 			}
-			if (res.emphasized?.length) {
-				const map: Record<number, Record<number, string>> = {}
-				for (const [lineIndex, wordIndex, effect] of res.emphasized) {
-					if (!Number.isInteger(lineIndex) || !Number.isInteger(wordIndex) || !effect)
-						continue
-					map[lineIndex] ??= {}
-					map[lineIndex][wordIndex] = String(effect)
-				}
-				emphasizedWords.value = map
+			effects.value = nextEffects
+
+			const mergedWords: WordEffects = { ...emphasizedWords.value }
+			for (const item of res.words ?? []) {
+				const lineIndex = Number(item?.line)
+				const wordIndex = Number(item?.word)
+				const line = lrcLines.value[lineIndex]
+				if (!line || !Number.isInteger(wordIndex) || wordIndex < 0 || wordIndex >= line.words.length)
+					continue
+				if (!isWordEffectKind(item?.effect))
+					continue
+				mergedWords[lineIndex] ??= {}
+				mergedWords[lineIndex][wordIndex] = item.effect
 			}
+			emphasizedWords.value = mergedWords
+
+			const pushes = (res.pushAt ?? [])
+				.map(Number)
+				.filter(index => Number.isInteger(index) && !!lrcLines.value[index] && !lrcLines.value[index]?.background)
+			if (pushes.length)
+				pushLines.value = [...new Set([...pushLines.value, ...pushes])]
+
 			introGuide.value = res.introGuide ?? ''
 			outroComment.value = res.outroComment ?? ''
+			aiReady.value = true
+			// 页面内再点回同一首歌时直接用已升级的分析
+			const cached = lyricCache.get(song.id)
+			if (cached) {
+				lyricCache.set(song.id, {
+					lines: cached.lines,
+					analysis: { effects: nextEffects, words: mergedWords, pushLines: pushLines.value },
+					source: cached.source,
+				})
+			}
 		}
 		catch {}
 		finally {
@@ -565,8 +615,10 @@ export const useMusicStore = defineStore('music', () => {
 	async function loadLyrics(song: Song) {
 		const cached = lyricCache.get(song.id)
 		if (cached) {
-			applyLyrics(cached.lines, cached.source)
+			applyLyrics(cached.lines, cached.source, cached.analysis)
 			lyricStatus.value = cached.lines.length ? 'ready' : 'empty'
+			if (cached.lines.length)
+				void loadAiEffects(song)
 			return
 		}
 
@@ -613,15 +665,22 @@ export const useMusicStore = defineStore('music', () => {
 			return
 		if (!lines.length)
 			lyricStatus.value = 'empty'
-		lyricCache.set(song.id, { lines, effects: analyzeLyricEffects(lines), source })
-		// AI 特效在逐字歌词就绪后后台生成，逐行歌词不触发
-		if (lines.length && (source === 'ttml' || source === 'yrc'))
+		const analysis = analyzeLyrics(lines)
+		lyricCache.set(song.id, { lines, analysis, source })
+		// AI 演出在歌词就绪后后台生成（行/词特效、点题句、副歌镜头、导语与尾评）
+		if (lines.length)
 			void loadAiEffects(song)
 	}
 
-	function applyLyrics(lines: LrcLine[], source: LyricsSource = 'none') {
+	function applyLyrics(lines: LrcLine[], source: LyricsSource = 'none', analysis?: LyricAnalysis) {
+		const result = analysis ?? analyzeLyrics(lines)
 		lrcLines.value = lines
-		effects.value = analyzeLyricEffects(lines)
+		effects.value = result.effects
+		emphasizedWords.value = result.words
+		pushLines.value = result.pushLines
+		aiReady.value = false
+		introGuide.value = ''
+		outroComment.value = ''
 		lyricsSource.value = source
 		lrcIndex.value = -1
 		wordIndex.value = -1
@@ -920,6 +979,8 @@ export const useMusicStore = defineStore('music', () => {
 		lyricsSource,
 		effects,
 		emphasizedWords,
+		pushLines,
+		aiReady,
 		introGuide,
 		outroComment,
 		loadAiEffects,

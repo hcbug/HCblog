@@ -198,15 +198,47 @@ export function parseLrcPlain(lrc: string): { time: number, text: string }[] {
 	return lines.sort((a, b) => a.time - b.time)
 }
 
+const CJK_CHAR_RE = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
+/** 只有一个西文单词的行（如歌手名 Ronghao / Gigi），用于裁掉开头的署名行 */
+const SINGLE_LATIN_NAME_RE = /^[A-Z][A-Z0-9.'’·-]{0,20}$/i
+/** 区分大小写的英文艺人名行（Ronghao / Gigi），用于摘掉对唱歌词里的声部标记 */
+const LATIN_NAME_LINE_RE = /^[A-Z][A-Za-z0-9.'’·-]{0,20}$/
+
 /** 把翻译行 / 罗马音按时间就近贴到主歌词上（YRC 与 LRC 两条路径共用） */
 export function attachSidecars(lines: LrcLine[], tlyric?: string, romalrc?: string): LrcLine[] {
 	const trans = tlyric ? parseLrcPlain(tlyric) : []
 	const roma = romalrc ? parseLrcPlain(romalrc) : []
-	if (!trans.length && !roma.length)
-		return lines
+	const hasCjk = lines.some(line => CJK_CHAR_RE.test(line.text))
+
+	// 网易云对唱歌词会把歌手的英文名（Ronghao / Gigi）单独插成一行，
+	// 这里把它们从主歌词和音译里一起摘掉；只认「时间与大小写都完全相同」的标记，避免误伤英文歌词。
+	const singerTags = new Set<string>()
+	if (hasCjk && roma.length) {
+		const romaByTime = new Map<number, string>()
+		for (const item of roma) {
+			const key = Math.round(item.time * 100)
+			if (!romaByTime.has(key))
+				romaByTime.set(key, item.text.trim())
+		}
+		for (const line of lines) {
+			const text = line.text.trim()
+			if (!LATIN_NAME_LINE_RE.test(text))
+				continue
+			if (romaByTime.get(Math.round(line.time * 100)) === text)
+				singerTags.add(text)
+		}
+	}
+
+	const body = singerTags.size ? lines.filter(line => !singerTags.has(line.text.trim())) : lines
+	const cleanTrans = hasCjk ? trans.filter(item => !LATIN_NAME_LINE_RE.test(item.text.trim())) : trans
+	const cleanRoma = hasCjk
+		? roma.filter(item => !LATIN_NAME_LINE_RE.test(item.text.trim()) && !singerTags.has(item.text.trim()))
+		: roma
+	if (!cleanTrans.length && !cleanRoma.length)
+		return body
 
 	const pick = (pool: PlainLyricLine[], index: number): PlainLyricLine | undefined => {
-		const time = lines[index]?.time ?? 0
+		const time = body[index]?.time ?? 0
 		let candidate: PlainLyricLine | undefined
 		for (let i = 0; i < pool.length; i++) {
 			const item = pool[i]!
@@ -220,10 +252,10 @@ export function attachSidecars(lines: LrcLine[], tlyric?: string, romalrc?: stri
 		return candidate
 	}
 
-	return lines.map((line, index) => ({
+	return body.map((line, index) => ({
 		...line,
-		trans: line.trans ?? pick(trans, index)?.text,
-		roma: line.roma ?? pick(roma, index)?.text,
+		trans: line.trans ?? pick(cleanTrans, index)?.text,
+		roma: line.roma ?? pick(cleanRoma, index)?.text,
 	}))
 }
 
@@ -238,10 +270,6 @@ function isCreditLine(text: string): boolean {
 		return true
 	return CREDIT_RE.test(value) || CREDIT_INLINE_RE.test(value) || TRAILING_CREDIT_RE.test(value)
 }
-
-const CJK_CHAR_RE = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
-/** 只有一个西文单词的行（如歌手名 Ronghao / Gigi），用于裁掉开头的署名行 */
-const SINGLE_LATIN_NAME_RE = /^[A-Z][A-Z0-9.'’·-]{0,20}$/i
 
 /**
  * 去掉开头和结尾的非歌词行（作词/作曲/歌手署名/未经许可…）。

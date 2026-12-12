@@ -10,9 +10,12 @@ const props = withDefaults(defineProps<{
 	pic?: string
 	/** 浅色主题下稍微提亮纱幕，保持两种主题都耐看 */
 	light?: boolean
+	/** 副歌起点：整块背景跟着亮一下 */
+	pulse?: boolean
 }>(), {
 	pic: '',
 	light: false,
+	pulse: false,
 })
 
 const failed = ref(false)
@@ -39,6 +42,7 @@ watch(() => props.pic, () => {
 	<div class="backdrop-wash wash-blue" />
 	<div class="backdrop-wash wash-violet" />
 	<div class="backdrop-wash wash-warm" />
+	<div class="backdrop-pulse" :class="{ on: pulse }" />
 	<div class="backdrop-veil" />
 	<div class="backdrop-vignette" />
 </div>
@@ -119,6 +123,21 @@ watch(() => props.pic, () => {
 	height: 64vw;
 	background: radial-gradient(circle, rgb(208 158 128 / 26%) 0%, transparent 66%);
 	animation-delay: -16s;
+}
+
+// ---------- 副歌起点的背景闪亮 ----------
+
+.backdrop-pulse {
+	position: absolute;
+	opacity: 0;
+	inset: 0;
+	background: radial-gradient(70% 60% at 50% 44%, rgb(255 246 230 / 16%), transparent 72%);
+	transition: opacity 0.45s ease;
+	mix-blend-mode: screen;
+}
+
+.backdrop-pulse.on {
+	opacity: 1;
 }
 
 // ---------- 纱幕与暗角 ----------

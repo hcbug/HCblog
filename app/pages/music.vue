@@ -43,6 +43,8 @@ interface MvPayload {
 	cover?: string
 	duration?: number
 	url: string
+	/** 各清晰度直链：'1080' | '720' | '480' | '240' */
+	urls?: Record<string, string>
 }
 
 type MvResponse = MvPayload | { mv: null }
@@ -62,26 +64,32 @@ const coverVisible = ref(true)
 const playlistOpen = ref(false)
 const hdrSupported = ref(false)
 const toolsAnchor = useTemplateRef<HTMLDivElement>('tools-anchor')
+const coverSlotEl = useTemplateRef<HTMLDivElement>('cover-slot')
+/** 移动端收起封面时用实测高度做 max-height 过渡，避免内容溢出叠到顶栏 */
+const { height: coverSlotHeight } = useElementSize(coverSlotEl)
 // 先按浅色渲染（与 SSR 一致），挂载后再读真实主题，避免水合类名不一致
 const isLight = ref(true)
+/** 副歌起点：让背景一起亮一下 */
+const pushPulse = ref(false)
+let pushTimer: ReturnType<typeof setTimeout> | undefined
 
 // ---------- 热评卡片 ----------
 const hotComments = ref<HotComment[]>([])
 const commentIndex = ref(0)
-const commentOpen = ref(true)
 let commentTimer: ReturnType<typeof setTimeout> | undefined
 let commentSeq = 0
 
-// ---------- MV 视频层 ----------
-const mvOpen = ref(false)
-const mvStatus = ref<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle')
-const mvData = ref<MvPayload | null>(null)
-const mvVideoEl = useTemplateRef<HTMLVideoElement>('mv-video')
-const coverSlotEl = useTemplateRef<HTMLDivElement>('cover-slot')
-/** 移动端收起封面时用实测高度做 max-height 过渡，避免内容溢出叠到顶栏 */
-const { height: coverSlotHeight } = useElementSize(coverSlotEl)
+// ---------- MV 影音模式 ----------
+/** 封面里联播 MV（480p、静音、跟歌曲时间轴） */
+const mvOn = ref(false)
+/** 放大后的全屏 MV 层（同样静音同步，歌曲继续播） */
+const mvFull = ref(false)
+const mvPayload = ref<MvPayload | null>(null)
+const mvLoading = ref(false)
+const mvFullVideoEl = useTemplateRef<HTMLVideoElement>('mv-full-video')
+/** 页面按 250ms 采样当前播放进度，喂给封面视频与全屏视频做同步 */
+const syncSec = ref(0)
 let mvSeq = 0
-let mvResume = false
 
 const hasSong = computed(() => !!currentSong.value)
 const showCover = computed(() => hasSong.value && coverVisible.value)
@@ -111,7 +119,17 @@ const ogImage = computed(() => {
 })
 
 const activeComment = computed(() => hotComments.value[commentIndex.value] ?? null)
-const commentVisible = computed(() => commentOpen.value && hotComments.value.length > 0)
+const commentVisible = computed(() => hotComments.value.length > 0)
+
+/** 封面里用 480p 省带宽；放大后再换 1080p / 720p */
+const mvCoverUrl = computed(() => {
+	const urls = mvPayload.value?.urls
+	return urls?.['480'] ?? urls?.['720'] ?? urls?.['1080'] ?? urls?.['240'] ?? mvPayload.value?.url ?? ''
+})
+const mvFullUrl = computed(() => {
+	const urls = mvPayload.value?.urls
+	return urls?.['1080'] ?? urls?.['720'] ?? urls?.['480'] ?? urls?.['240'] ?? mvPayload.value?.url ?? ''
+})
 
 useSeoMeta({
 	title: () => pageTitle.value,
@@ -184,16 +202,6 @@ function scheduleGestureCheck() {
 	}, 1200)
 }
 
-/** 点赞数：1.7万 / 9.9万 / 1.2亿 */
-function formatLikes(value: number): string {
-	const likes = Math.max(0, Math.round(value || 0))
-	if (likes >= 100_000_000)
-		return `${(likes / 100_000_000).toFixed(1).replace(/\.0$/, '')}亿`
-	if (likes >= 10_000)
-		return `${(likes / 10_000).toFixed(1).replace(/\.0$/, '')}万`
-	return String(likes)
-}
-
 // ---------- 启动与兜底 ----------
 
 async function boot() {
@@ -251,7 +259,7 @@ function stopCommentRotation() {
 
 function scheduleCommentRotation() {
 	stopCommentRotation()
-	if (!alive || !commentOpen.value || hotComments.value.length < 2)
+	if (!alive || hotComments.value.length < 2)
 		return
 	// 每条热评停留 8.5~12 秒，慢慢看，不抢歌词的注意力
 	commentTimer = setTimeout(() => {
@@ -277,7 +285,6 @@ async function loadHotComments(id: string) {
 		if (!alive || seq !== commentSeq)
 			return
 		hotComments.value = (data?.comments ?? []).filter(item => !!item?.content?.trim())
-		commentOpen.value = true
 		scheduleCommentRotation()
 	}
 	catch {
@@ -286,48 +293,64 @@ async function loadHotComments(id: string) {
 	}
 }
 
-watch(commentOpen, (open) => {
-	if (open)
-		scheduleCommentRotation()
-	else
-		stopCommentRotation()
-})
+// ---------- MV：封面内联静音同步 + 全屏放大 ----------
 
-// ---------- MV：请求与播放层 ----------
+/** 视频时长和歌曲差得多时按比例映射，避免 MV 自带的片头把整首拖偏 */
+function mvTargetTime(el: HTMLVideoElement): number {
+	const vDur = Number.isFinite(el.duration) ? el.duration : 0
+	const songDur = music.duration
+	if (vDur > 2 && songDur > 2 && Math.abs(vDur - songDur) > 2)
+		return (syncSec.value / songDur) * vDur
+	return syncSec.value
+}
 
-/** 关闭 MV 层；resume 为 true 时恢复打开前的播放状态 */
-function resetMv(resume = false) {
+function syncFullVideo(force = false) {
+	const el = mvFullVideoEl.value
+	if (!el || !mvFull.value)
+		return
+	if (!Number.isFinite(el.duration) || el.duration <= 0)
+		return
+	const target = Math.max(0, Math.min(mvTargetTime(el), el.duration - 0.06))
+	if (force || Math.abs(el.currentTime - target) > 0.35)
+		el.currentTime = target
+	el.muted = true
+	el.volume = 0
+	if (music.playing) {
+		if (el.paused)
+			el.play().catch(() => {})
+	}
+	else if (!el.paused) {
+		el.pause()
+	}
+}
+
+function resetMv() {
 	mvSeq++
-	const el = mvVideoEl.value
+	mvOn.value = false
+	mvFull.value = false
+	mvLoading.value = false
+	mvPayload.value = null
+	const el = mvFullVideoEl.value
 	if (el) {
 		el.pause()
 		el.removeAttribute('src')
 		el.load()
 	}
-	mvOpen.value = false
-	mvStatus.value = 'idle'
-	mvData.value = null
-	if (resume && mvResume && alive)
-		music.play()
-	mvResume = false
 }
 
-function closeMv() {
-	resetMv(true)
-}
-
+/** 打开影音模式：只拉地址，不暂停歌曲；视频静音、跟音频同步 */
 async function openMv() {
 	const song = currentSong.value
-	if (!song?.mvid || mvOpen.value)
+	if (!song?.mvid)
 		return
 	toolsOpen.value = false
-	// MV 自带声音：先把歌曲暂停，关闭时再决定要不要继续
-	mvResume = music.playing
-	if (music.playing)
-		music.pause()
-	mvData.value = null
-	mvStatus.value = 'loading'
-	mvOpen.value = true
+	if (mvPayload.value) {
+		mvOn.value = true
+		return
+	}
+	if (mvLoading.value)
+		return
+	mvLoading.value = true
 	const seq = ++mvSeq
 	try {
 		const data = await $fetch<MvResponse>('/api/mv', {
@@ -337,19 +360,57 @@ async function openMv() {
 		if (!alive || seq !== mvSeq)
 			return
 		if (!data || !('url' in data) || !data.url) {
-			mvStatus.value = 'empty'
+			toast.show('这首歌暂时没有可播放的 MV', { icon: 'tabler:video-off' })
 			return
 		}
-		mvData.value = data
-		mvStatus.value = 'ready'
-		await nextTick()
-		mvVideoEl.value?.play?.().catch(() => {})
+		mvPayload.value = data
+		mvOn.value = true
+		syncSec.value = music.getCurrentTime()
 	}
 	catch {
 		if (alive && seq === mvSeq)
-			mvStatus.value = 'error'
+			toast.show('MV 加载失败了，稍后再试试', { icon: 'tabler:alert-triangle' })
+	}
+	finally {
+		if (seq === mvSeq)
+			mvLoading.value = false
 	}
 }
+
+/** 从影音模式回到普通封面 */
+function closeCoverMv() {
+	mvOn.value = false
+}
+
+/** 放大 MV：全屏层继续静音同步，歌曲不中断 */
+async function expandMv() {
+	syncSec.value = music.getCurrentTime()
+	mvFull.value = true
+	await nextTick()
+	syncFullVideo(true)
+}
+
+function closeMvFull() {
+	mvFull.value = false
+	syncSec.value = music.getCurrentTime()
+}
+
+/** 副歌起点：背景亮一下 */
+function onCameraPush() {
+	pushPulse.value = true
+	clearTimeout(pushTimer)
+	pushTimer = setTimeout(() => {
+		pushPulse.value = false
+	}, 2600)
+}
+
+/** 250ms 采样一次进度：视频同步、全屏层同步 */
+useIntervalFn(() => {
+	if (!mvOn.value && !mvFull.value)
+		return
+	syncSec.value = music.getCurrentTime()
+	syncFullVideo()
+}, 250)
 
 // ---------- 页面操作 ----------
 
@@ -394,9 +455,9 @@ function onKeydown(e: KeyboardEvent) {
 	if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)
 		return
 	if (e.key === 'Escape') {
-		if (mvOpen.value) {
+		if (mvFull.value) {
 			e.preventDefault()
-			closeMv()
+			closeMvFull()
 			return
 		}
 		if (toolsOpen.value) {
@@ -405,8 +466,8 @@ function onKeydown(e: KeyboardEvent) {
 		}
 		return
 	}
-	// MV 层打开时把空格/方向键留给 video 控件
-	if (mvOpen.value)
+	// 全屏 MV 打开时把空格/方向键留给 video 控件
+	if (mvFull.value)
 		return
 	const target = e.target instanceof HTMLElement ? e.target : null
 	if (target?.closest('input, textarea, select, [contenteditable="true"], [role="slider"]'))
@@ -442,9 +503,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	alive = false
 	clearGestureTimer()
+	clearTimeout(pushTimer)
 	stopCommentRotation()
 	commentSeq++
-	resetMv(false)
+	resetMv()
 	scrollLock.value = false
 	music.persistProgress()
 })
@@ -483,7 +545,7 @@ watch(() => currentSong.value?.id, (id) => {
 
 // 热评 + MV 状态与当前歌曲解耦：即使是从站内播放器切过来的也要加载
 watch(() => currentSong.value?.id, (id) => {
-	resetMv(false)
+	resetMv()
 	if (id)
 		loadHotComments(id)
 }, { immediate: true })
@@ -502,7 +564,7 @@ watch(() => route.query.id, (raw) => {
 // 别名/MV 可能在播放后由 /api/song 静默补全，这里只做兜底刷新（不算新歌）
 watch(() => currentSong.value?.mvid, () => {
 	if (!currentSong.value?.mvid)
-		resetMv(false)
+		resetMv()
 })
 
 // 分享链接里的 start 生效后，某些浏览器处于暂停态不再触发 timeupdate，
@@ -535,16 +597,12 @@ useIntervalFn(() => {
 	:class="{ 'is-light': isLight, 'is-cover-hidden': !showCover }"
 	:style="{ '--cover-content-h': coverSlotHeight ? `${coverSlotHeight}px` : undefined }"
 >
-	<BlogMusicStageBackdrop :pic="currentSong?.pic ?? ''" :light="isLight" />
+	<BlogMusicStageBackdrop :pic="currentSong?.pic ?? ''" :light="isLight" :pulse="pushPulse" />
 
 	<header class="stage-topbar">
 		<button type="button" class="topbar-btn" title="返回" aria-label="返回" @click="goBack">
 			<Icon name="tabler:arrow-left" />
 		</button>
-
-		<p class="topbar-center" aria-hidden="true">
-			<span class="tag-dot" />
-		</p>
 
 		<div class="topbar-actions">
 			<button
@@ -596,7 +654,14 @@ useIntervalFn(() => {
 					:pic="currentSong.pic"
 					:playing="playing"
 					:has-mv="!!currentSong.mvid"
+					:mv-src="mvCoverUrl"
+					:mv-on="mvOn && !mvFull"
+					:mv-loading="mvLoading"
+					:current-time="syncSec"
+					:duration="music.duration"
 					@play-mv="openMv"
+					@close-mv="closeCoverMv"
+					@expand-mv="expandMv"
 				/>
 			</div>
 		</section>
@@ -615,54 +680,23 @@ useIntervalFn(() => {
 					:has-song="hasSong"
 					:anchor="isMobile ? 0.48 : 0.44"
 					@seek="music.seekTo($event)"
+					@push="onCameraPush"
 				/>
 			</div>
 		</section>
 
 		<aside v-if="commentVisible && activeComment" class="stage-hot" aria-label="网易云热评">
-			<header class="hot-head">
-				<span class="hot-brand">
-					<Icon name="tabler:flame" />
-					<span class="hot-title">网易云热评</span>
-				</span>
-				<button type="button" class="hot-action" title="收起热评" aria-label="收起热评" @click="commentOpen = false">
-					<Icon name="tabler:chevron-down" />
-				</button>
-			</header>
 			<Transition name="hot-fade" mode="out-in">
-				<article
+				<p
 					:key="activeComment.id"
-					class="hot-item"
+					class="hot-text"
 					@mouseenter="stopCommentRotation"
 					@mouseleave="scheduleCommentRotation"
 				>
-					<p class="hot-text">
-						{{ activeComment.content }}
-					</p>
-					<footer class="hot-foot">
-						<span class="hot-avatar" aria-hidden="true">
-							<img v-if="activeComment.avatar" :src="activeComment.avatar" alt="" loading="lazy" referrerpolicy="no-referrer">
-							<Icon v-else name="tabler:user" />
-						</span>
-						<span class="hot-nick">{{ activeComment.nickname }}</span>
-						<span v-if="activeComment.likes > 0" class="hot-likes">
-							<Icon name="tabler:thumb-up" />
-							<span>{{ formatLikes(activeComment.likes) }}</span>
-						</span>
-					</footer>
-				</article>
+					{{ activeComment.content }}
+				</p>
 			</Transition>
 		</aside>
-		<button
-			v-else-if="hotComments.length"
-			type="button"
-			class="stage-hot-reopen"
-			title="展开网易云热评"
-			aria-label="展开网易云热评"
-			@click="commentOpen = true"
-		>
-			<Icon name="tabler:message-2" />
-		</button>
 	</section>
 
 	<div v-if="currentSong" class="stage-now" :aria-hidden="coverVisible" :inert="coverVisible || undefined">
@@ -685,7 +719,6 @@ useIntervalFn(() => {
 		>
 			<Icon name="tabler:movie" />
 		</button>
-		<BlogMusicCountdownDots />
 	</div>
 
 	<h1 v-if="!showCover" class="visually-hidden">
@@ -724,53 +757,46 @@ useIntervalFn(() => {
 
 	<Teleport to="body">
 		<Transition name="mv-layer">
-			<div v-if="mvOpen" class="mv-layer" role="dialog" aria-modal="true" aria-label="播放 MV" @click.self="closeMv">
+			<div v-if="mvFull" class="mv-layer" role="dialog" aria-modal="true" aria-label="播放 MV" @click.self="closeMvFull">
 				<div class="mv-shell">
 					<header class="mv-head">
 						<div class="mv-info">
 							<p class="mv-name">
-								{{ mvData?.name || currentSong?.name || 'MV' }}
+								{{ mvPayload?.name || currentSong?.name || 'MV' }}
 							</p>
 							<p class="mv-artist">
-								{{ mvData?.artist || currentSong?.artist }}
+								{{ mvPayload?.artist || currentSong?.artist }}
 							</p>
 						</div>
-						<button type="button" class="mv-close" title="关闭 MV" aria-label="关闭 MV" @click="closeMv">
-							<Icon name="tabler:x" />
-						</button>
+						<div class="mv-actions">
+							<span class="mv-badge">
+								<Icon name="tabler:volume-off" />
+								MV · 静音同步
+							</span>
+							<button type="button" class="mv-close" title="关闭 MV" aria-label="关闭 MV" @click="closeMvFull">
+								<Icon name="tabler:x" />
+							</button>
+						</div>
 					</header>
 
 					<div class="mv-body">
-						<div v-if="mvStatus === 'loading'" class="mv-state" role="status">
-							<Icon class="mv-spin" name="tabler:loader-2" />
-							<p>正在打开 MV…</p>
-						</div>
-						<div v-else-if="mvStatus === 'empty'" class="mv-state">
-							<Icon name="tabler:video-off" />
-							<p>这首歌暂时没有 MV</p>
-							<button type="button" class="mv-state-btn" @click="closeMv">
-								关闭
-							</button>
-						</div>
-						<div v-else-if="mvStatus === 'error'" class="mv-state">
-							<Icon name="tabler:alert-triangle" />
-							<p>MV 加载失败了，稍后再试试</p>
-							<button type="button" class="mv-state-btn" @click="closeMv">
-								关闭
-							</button>
-						</div>
 						<video
-							v-else-if="mvData?.url"
-							ref="mv-video"
+							v-if="mvFullUrl"
+							ref="mv-full-video"
 							class="mv-video"
-							:src="mvData.url"
-							:poster="mvData.cover || currentSong?.pic"
-							controls
-							autoplay
+							:src="mvFullUrl"
+							:poster="mvPayload?.cover || currentSong?.pic"
+							muted
 							playsinline
 							preload="auto"
-							@error="mvStatus = 'error'"
+							disablepictureinpicture
+							@loadedmetadata="syncFullVideo(true)"
+							@canplay="syncFullVideo(true)"
 						/>
+						<div v-else class="mv-state" role="status">
+							<Icon class="mv-spin" name="tabler:loader-2" />
+							<p>正在准备 MV…</p>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -871,23 +897,6 @@ useIntervalFn(() => {
 	}
 }
 
-.topbar-center {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	position: absolute;
-	inset-inline: 0;
-	pointer-events: none;
-
-	.tag-dot {
-		width: 0.34rem;
-		height: 0.34rem;
-		border-radius: 50%;
-		box-shadow: 0 0 0.5rem var(--stage-accent);
-		background: var(--stage-accent);
-	}
-}
-
 .topbar-actions {
 	display: flex;
 	flex-shrink: 0;
@@ -983,74 +992,36 @@ useIntervalFn(() => {
 	font-size: clamp(1.05rem, 1.5vw, 1.28rem);
 }
 
-// ---------- 网易云热评卡片 ----------
+// ---------- 网易云热评：只留一段话，不显示头像/昵称/点赞 ----------
 
 .stage-hot {
-	display: flex;
-	flex-direction: column;
-	gap: 0.4rem;
 	position: absolute;
 	inset-block-end: 0.5rem;
 	inset-inline-end: var(--stage-pad-x);
-	width: min(20.5rem, calc(100% - 2rem));
-	padding: 0.65rem 0.85rem 0.7rem;
-	border: 1px solid rgb(255 255 255 / 12%);
-	border-radius: 1.05rem;
-	box-shadow:
-		0 1.3rem 2.8rem rgb(2 4 10 / 56%),
-		inset 0 1px 0 rgb(255 255 255 / 8%);
-	background: rgb(255 255 255 / 7%);
-	backdrop-filter: blur(1.1rem) saturate(1.2);
+	width: min(22rem, calc(100% - 2rem));
+	padding: 0.72rem 1rem 0.78rem;
+	border: 1px solid rgb(255 255 255 / 8%);
+	border-radius: 1rem;
+	box-shadow: 0 1rem 2.4rem rgb(2 4 10 / 38%);
+	background: linear-gradient(160deg, rgb(255 255 255 / 7%), rgb(255 255 255 / 3%));
+	backdrop-filter: blur(1rem) saturate(1.15);
+	font-size: 0.8rem;
+	line-height: 1.75;
+	color: var(--stage-ink-2);
+	pointer-events: auto;
 	z-index: 3;
-}
 
-.hot-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-}
-
-.hot-brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35rem;
-	font-size: 0.7rem;
-	font-weight: 600;
-	letter-spacing: 0.12em;
-	color: var(--stage-ink-3);
-
-	.iconify {
-		font-size: 0.9rem;
-		color: #F3C68F;
+	&::before {
+		content: "“";
+		position: absolute;
+		inset-block-start: -0.42em;
+		inset-inline-start: 0.55rem;
+		font-family: var(--font-serif, Georgia, serif);
+		font-size: 2rem;
+		line-height: 1;
+		color: rgb(255 255 255 / 20%);
+		pointer-events: none;
 	}
-}
-
-.hot-action {
-	display: grid;
-	place-items: center;
-	width: 1.5rem;
-	height: 1.5rem;
-	border-radius: 50%;
-	font-size: 0.85rem;
-	color: var(--stage-ink-3);
-	transition: background-color 0.2s, color 0.2s;
-
-	&:hover {
-		background: rgb(255 255 255 / 10%);
-		color: var(--stage-ink);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--stage-accent);
-		outline-offset: 2px;
-	}
-}
-
-.hot-item {
-	display: flex;
-	flex-direction: column;
-	gap: 0.45rem;
 }
 
 .hot-text {
@@ -1058,94 +1029,13 @@ useIntervalFn(() => {
 	overflow: hidden;
 	font-size: 0.82rem;
 	/* stylelint-disable-next-line property-no-vendor-prefix */
-	-webkit-line-clamp: 3;
-	line-height: 1.62;
+	-webkit-line-clamp: 4;
+	line-height: 1.75;
 	white-space: pre-line;
+	text-wrap: pretty;
 	color: var(--stage-ink-2);
 	/* stylelint-disable-next-line property-no-vendor-prefix */
 	-webkit-box-orient: vertical;
-}
-
-.hot-foot {
-	display: flex;
-	align-items: center;
-	gap: 0.4rem;
-	min-width: 0;
-}
-
-.hot-avatar {
-	display: grid;
-	flex-shrink: 0;
-	place-items: center;
-	overflow: hidden;
-	width: 1.45rem;
-	height: 1.45rem;
-	border-radius: 50%;
-	background: rgb(255 255 255 / 10%);
-	font-size: 0.8rem;
-	color: var(--stage-ink-3);
-
-	img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-}
-
-.hot-nick {
-	flex: 1;
-	overflow: hidden;
-	font-size: 0.72rem;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	color: var(--stage-ink-2);
-}
-
-.hot-likes {
-	display: inline-flex;
-	flex-shrink: 0;
-	align-items: center;
-	gap: 0.18rem;
-	font-size: 0.68rem;
-	font-variant-numeric: tabular-nums;
-	color: var(--stage-ink-3);
-
-	.iconify {
-		font-size: 0.72rem;
-	}
-}
-
-.stage-hot-reopen {
-	display: grid;
-	place-items: center;
-	position: absolute;
-	inset-block-end: 0.5rem;
-	inset-inline-end: var(--stage-pad-x);
-	width: 2.35rem;
-	height: 2.35rem;
-	border: 1px solid rgb(255 255 255 / 14%);
-	border-radius: 50%;
-	box-shadow: 0 0.8rem 2rem rgb(2 4 10 / 46%);
-	background: rgb(255 255 255 / 8%);
-	backdrop-filter: blur(0.9rem);
-	font-size: 1.05rem;
-	color: var(--stage-ink-2);
-	transition: background-color 0.2s, color 0.2s, transform 0.2s;
-	z-index: 3;
-
-	&:hover {
-		background: rgb(255 255 255 / 16%);
-		color: var(--stage-ink);
-	}
-
-	&:active {
-		transform: scale(0.94);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--stage-accent);
-		outline-offset: 3px;
-	}
 }
 
 .hot-fade-enter-active,
@@ -1386,8 +1276,8 @@ useIntervalFn(() => {
 	justify-content: center;
 	position: fixed;
 	inset: 0;
-	padding: clamp(1rem, 3vw, 2.5rem);
-	background: rgb(2 4 10 / 94%);
+	padding: clamp(0.5rem, 1.6vw, 1.6rem);
+	background: rgb(2 4 10 / 97%);
 	backdrop-filter: blur(1rem);
 	z-index: 900;
 }
@@ -1396,7 +1286,7 @@ useIntervalFn(() => {
 	display: flex;
 	flex-direction: column;
 	gap: 0.7rem;
-	width: min(76rem, 100%);
+	width: min(110rem, 100%);
 	max-height: 100%;
 }
 
@@ -1431,6 +1321,30 @@ useIntervalFn(() => {
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.mv-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0.6rem;
+}
+
+.mv-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	padding: 0.24rem 0.6rem;
+	border: 1px solid rgb(255 255 255 / 12%);
+	border-radius: 1rem;
+	font-size: 0.7rem;
+	letter-spacing: 0.04em;
+	white-space: nowrap;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+
+	.iconify {
+		font-size: 0.8rem;
+	}
 }
 
 .mv-close {
@@ -1473,7 +1387,7 @@ useIntervalFn(() => {
 .mv-video {
 	display: block;
 	width: 100%;
-	max-height: calc(100vh - 8rem);
+	max-height: calc(100vh - 5.5rem);
 	aspect-ratio: 16 / 9;
 	border-radius: 1rem;
 	box-shadow: 0 2rem 4rem rgb(0 0 0 / 65%);
@@ -1501,25 +1415,6 @@ useIntervalFn(() => {
 	.mv-spin {
 		color: var(--stage-accent, #A8C0FF);
 		animation: mv-spin 0.9s linear infinite;
-	}
-}
-
-.mv-state-btn {
-	padding: 0.45em 1.4em;
-	border: 1px solid rgb(255 255 255 / 16%);
-	border-radius: 2em;
-	background: rgb(255 255 255 / 9%);
-	font-size: 0.82rem;
-	color: var(--stage-ink, #F7F8FF);
-	transition: background-color 0.2s;
-
-	&:hover {
-		background: rgb(255 255 255 / 16%);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--stage-accent, #A8C0FF);
-		outline-offset: 3px;
 	}
 }
 
@@ -1693,10 +1588,6 @@ useIntervalFn(() => {
 
 	.hot-text {
 		font-size: 0.74rem;
-	}
-
-	.stage-hot-reopen {
-		inset-block-end: 0.4rem;
 	}
 }
 

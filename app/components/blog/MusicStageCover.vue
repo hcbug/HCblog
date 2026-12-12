@@ -3,9 +3,11 @@
  * 播放页左侧的封面舞台：大圆角封面卡 + 标题/副标题/歌手。
  * - 歌名/副标题/歌手分别交给 <BlogMusicMarquee>，过长时缓慢横向滚动；
  * - 播放时整张卡轻轻放大并加一层光晕，暂停回弹（纯 transform，不触发重排）；
- * - 有 MV 时封面左下角出现一个图标徽标（无文字），点击由页面打开视频层。
+ * - 有 MV 时封面左下角出现图标徽标；打开影音模式后封面原地播放 MV：
+ *   480p、静音、跟着歌曲时间轴走（视频只是画面，声音始终来自音频元素），
+ *   右下角给「封面 / 放大」两个小按钮，放大交给页面打开全屏层。
  */
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
 	name?: string
 	artist?: string
 	/** 副标题（网易云 alias），以「（副标题）」的形式跟在歌名下 */
@@ -14,6 +16,16 @@ withDefaults(defineProps<{
 	playing?: boolean
 	/** 是否有 MV 入口 */
 	hasMv?: boolean
+	/** 影音模式：封面内联播放的视频地址（480p） */
+	mvSrc?: string
+	/** 是否正在封面里播 MV */
+	mvOn?: boolean
+	/** 歌曲时间轴（页面按 ~250ms 刻度传入），用于把视频对齐到歌词 */
+	currentTime?: number
+	/** 歌曲总时长，MV 时长不同时按比例映射 */
+	duration?: number
+	/** 正在拉取 MV 地址 */
+	mvLoading?: boolean
 }>(), {
 	name: '',
 	artist: '',
@@ -21,18 +33,85 @@ withDefaults(defineProps<{
 	pic: '',
 	playing: false,
 	hasMv: false,
+	mvSrc: '',
+	mvOn: false,
+	currentTime: 0,
+	duration: 0,
+	mvLoading: false,
 })
 
 const emit = defineEmits<{
 	playMv: []
+	closeMv: []
+	expandMv: []
 }>()
+
+const videoEl = useTemplateRef<HTMLVideoElement>('cover-video')
+
+/** 视频时长和歌曲差得多时按比例映射，避免 MV 自带的片头把整首拖偏 */
+function targetTime(): number {
+	const el = videoEl.value
+	const vDur = el && Number.isFinite(el.duration) ? el.duration : 0
+	const songDur = props.duration || 0
+	if (vDur > 2 && songDur > 2 && Math.abs(vDur - songDur) > 2)
+		return (props.currentTime / songDur) * vDur
+	return props.currentTime
+}
+
+function syncVideo(force = false) {
+	const el = videoEl.value
+	if (!el || !props.mvOn)
+		return
+	if (!Number.isFinite(el.duration) || el.duration <= 0)
+		return
+	const target = Math.max(0, Math.min(targetTime(), el.duration - 0.06))
+	if (force || Math.abs(el.currentTime - target) > 0.32)
+		el.currentTime = target
+	el.muted = true
+	el.volume = 0
+	if (props.playing) {
+		if (el.paused)
+			el.play().catch(() => {})
+	}
+	else if (!el.paused) {
+		el.pause()
+	}
+}
+
+watch(
+	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration],
+	() => syncVideo(),
+	{ flush: 'post' },
+)
+
+watch(() => props.mvOn, async (on) => {
+	if (!on) {
+		videoEl.value?.pause()
+		return
+	}
+	await nextTick()
+	syncVideo(true)
+})
 </script>
 
 <template>
-<figure class="stage-cover" :class="{ playing }">
+<figure class="stage-cover" :class="{ playing, 'is-mv': mvOn }">
 	<div class="cover-frame">
+		<video
+			v-if="mvOn && mvSrc"
+			ref="cover-video"
+			class="cover-video"
+			:src="mvSrc"
+			:poster="pic"
+			muted
+			playsinline
+			preload="auto"
+			disablepictureinpicture
+			@loadedmetadata="syncVideo(true)"
+			@canplay="syncVideo()"
+		/>
 		<img
-			v-if="pic"
+			v-else-if="pic"
 			class="cover-img"
 			:src="pic"
 			:alt="name ? `${name} 封面` : '歌曲封面'"
@@ -45,8 +124,32 @@ const emit = defineEmits<{
 		</div>
 		<span class="cover-gloss" aria-hidden="true" />
 
+		<template v-if="mvOn">
+			<button
+				type="button"
+				class="cover-chip"
+				@click.stop="emit('closeMv')"
+			>
+				<Icon name="tabler:photo" />
+				封面
+			</button>
+			<button
+				type="button"
+				class="cover-expand"
+				title="放大 MV"
+				aria-label="放大 MV"
+				@click.stop="emit('expandMv')"
+			>
+				<Icon name="tabler:arrows-maximize" />
+			</button>
+		</template>
+
+		<div v-else-if="mvLoading" class="cover-loading" role="status" aria-label="正在打开 MV">
+			<Icon class="cover-spin" name="tabler:loader-2" />
+		</div>
+
 		<button
-			v-if="hasMv"
+			v-else-if="hasMv"
 			type="button"
 			class="cover-mv"
 			title="播放 MV"
@@ -58,15 +161,11 @@ const emit = defineEmits<{
 	</div>
 
 	<figcaption class="cover-meta">
-		<p class="cover-eyebrow" aria-hidden="true">
-			<span class="eyebrow-dot" />
-		</p>
 		<h1 class="cover-name">
 			<BlogMusicMarquee :text="name || '正在加载…'" :speed="30" />
 		</h1>
 		<BlogMusicMarquee v-if="alias" class="cover-alias" :text="`（${alias}）`" :speed="24" />
 		<BlogMusicMarquee class="cover-artist" :text="artist || '—'" :speed="22" />
-		<BlogMusicCountdownDots class="cover-dots" />
 	</figcaption>
 </figure>
 </template>
@@ -108,13 +207,18 @@ const emit = defineEmits<{
 	transform: scale(1.028);
 }
 
-.cover-img {
+.cover-img,
+.cover-video {
 	display: block;
 	width: 100%;
 	height: 100%;
 	image-rendering: auto;
 	object-fit: cover;
 	object-position: center;
+}
+
+.cover-video {
+	background: #000;
 }
 
 .cover-fallback {
@@ -135,6 +239,7 @@ const emit = defineEmits<{
 		linear-gradient(135deg, rgb(255 255 255 / 22%) 0%, rgb(255 255 255 / 0%) 42%),
 		linear-gradient(to top, rgb(4 6 14 / 22%) 0%, rgb(4 6 14 / 0%) 24%);
 	pointer-events: none;
+	z-index: 1;
 }
 
 // MV 入口：图标徽标，不写字
@@ -172,6 +277,79 @@ const emit = defineEmits<{
 	}
 }
 
+// 影音模式下的两个小胶囊：回到封面 / 放大
+.cover-chip,
+.cover-expand {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.25em;
+	position: absolute;
+	inset-block-end: 0.7rem;
+	height: 1.95rem;
+	border: 1px solid rgb(255 255 255 / 22%);
+	border-radius: 1rem;
+	box-shadow: 0 0.4rem 1rem rgb(2 4 10 / 45%);
+	background: rgb(8 11 20 / 62%);
+	backdrop-filter: blur(0.6rem);
+	font-size: 0.7rem;
+	letter-spacing: 0.04em;
+	color: rgb(255 255 255 / 88%);
+	transition: background-color 0.2s, transform 0.2s, border-color 0.2s;
+	z-index: 3;
+
+	&:hover {
+		border-color: rgb(168 192 255 / 55%);
+		background: rgb(20 26 44 / 82%);
+		color: #FFF;
+	}
+
+	&:active {
+		transform: scale(0.94);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
+}
+
+.cover-chip {
+	inset-inline-start: 0.7rem;
+	padding-inline: 0.55rem 0.7rem;
+
+	.iconify {
+		font-size: 0.9rem;
+	}
+}
+
+.cover-expand {
+	inset-inline-end: 0.7rem;
+	width: 1.95rem;
+	font-size: 0.95rem;
+}
+
+.cover-loading {
+	display: grid;
+	place-items: center;
+	position: absolute;
+	inset-block-end: 0.7rem;
+	inset-inline-start: 0.7rem;
+	width: 2.15rem;
+	height: 2.15rem;
+	border: 1px solid rgb(255 255 255 / 22%);
+	border-radius: 50%;
+	background: rgb(8 11 20 / 62%);
+	backdrop-filter: blur(0.6rem);
+	font-size: 1.05rem;
+	color: var(--stage-accent, #A8C0FF);
+	z-index: 2;
+}
+
+.cover-spin {
+	animation: cover-spin 0.9s linear infinite;
+}
+
 // 播放时封面外圈轻轻呼吸
 .stage-cover.playing .cover-frame::after {
 	content: "";
@@ -181,6 +359,7 @@ const emit = defineEmits<{
 	box-shadow: inset 0 0 0 2px rgb(168 192 255 / 38%), inset 0 0 2.5rem rgb(140 168 255 / 18%);
 	animation: cover-breathe 4.6s ease-in-out infinite;
 	pointer-events: none;
+	z-index: 2;
 }
 
 .cover-meta {
@@ -190,25 +369,6 @@ const emit = defineEmits<{
 	gap: 0.22rem;
 	width: 100%;
 	min-width: 0;
-}
-
-.cover-eyebrow {
-	display: flex;
-	align-items: center;
-	min-height: 0.8rem;
-	margin-bottom: 0.1rem;
-
-	.eyebrow-dot {
-		width: 0.4rem;
-		height: 0.4rem;
-		border-radius: 50%;
-		box-shadow: 0 0 0.5rem var(--stage-accent-soft, rgb(168 192 255 / 22%));
-		background-color: var(--stage-accent, #A8C0FF);
-	}
-}
-
-.stage-cover.playing .eyebrow-dot {
-	animation: eyebrow-pulse 1.9s ease-in-out infinite;
 }
 
 .cover-name {
@@ -236,15 +396,6 @@ const emit = defineEmits<{
 	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
 }
 
-.cover-dots {
-	display: inline-flex;
-	align-items: center;
-	min-height: 1em;
-	margin-top: 0.45rem;
-	font-size: 1.08rem;
-	color: var(--stage-accent, #A8C0FF);
-}
-
 @keyframes cover-breathe {
 	0%, 100% {
 		opacity: 0.55;
@@ -257,15 +408,9 @@ const emit = defineEmits<{
 	}
 }
 
-@keyframes eyebrow-pulse {
-	0%, 100% {
-		opacity: 0.55;
-		transform: scale(0.86);
-	}
-
-	50% {
-		opacity: 1;
-		transform: scale(1);
+@keyframes cover-spin {
+	to {
+		transform: rotate(360deg);
 	}
 }
 
@@ -278,8 +423,11 @@ const emit = defineEmits<{
 		transform: none;
 	}
 
-	.stage-cover.playing .cover-frame::after,
-	.stage-cover.playing .eyebrow-dot {
+	.stage-cover.playing .cover-frame::after {
+		animation: none;
+	}
+
+	.cover-spin {
 		animation: none;
 	}
 }

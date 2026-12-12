@@ -7,7 +7,7 @@ import type { LyricStatus } from '~/stores/music'
 import type { LrcLine } from '~/utils/lyric'
 import type { LyricEffect } from '~/utils/lyric-effects'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
 	lines: LrcLine[]
 	effects: LyricEffect[]
 	activeIndex: number
@@ -29,10 +29,12 @@ withDefaults(defineProps<{
 
 const emit = defineEmits<{
 	seek: [time: number]
+	/** 副歌起点：页面收到后让背景同时亮一下 */
+	push: []
 }>()
 
 const musicStore = useMusicStore()
-const { emphasizedWords, lyricsSource } = storeToRefs(musicStore)
+const { emphasizedWords, lyricsSource, pushLines, aiReady } = storeToRefs(musicStore)
 
 /** 歌词来源标签 */
 const sourceLabel = computed(() => ({
@@ -42,13 +44,32 @@ const sourceLabel = computed(() => ({
 	none: '',
 })[lyricsSource.value] ?? '')
 
+/** 副歌起点镜头推近 */
+const pushing = ref(false)
+let pushTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => props.activeIndex, (index) => {
+	if (index < 0 || !pushLines.value.includes(index))
+		return
+	emit('push')
+	pushing.value = true
+	clearTimeout(pushTimer)
+	pushTimer = setTimeout(() => {
+		pushing.value = false
+	}, 2900)
+})
+
+onBeforeUnmount(() => clearTimeout(pushTimer))
+
 // 骨架屏的随机宽度，看起来像一行行还没亮起来的歌词
 const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 </script>
 
 <template>
-<section class="lyric-stage" aria-label="歌词">
-	<span v-if="lines.length && sourceLabel" class="lyric-source" aria-hidden="true">{{ sourceLabel }}</span>
+<section class="lyric-stage" :class="{ 'is-pushing': pushing }" aria-label="歌词">
+	<span v-if="lines.length && sourceLabel" class="lyric-source" aria-hidden="true">
+		{{ sourceLabel }}
+		<i v-if="aiReady" class="lyric-ai">AI</i>
+	</span>
 	<div v-if="lines.length" class="lyric-body">
 		<BlogMusicLyrics
 			:lines="lines"
@@ -104,7 +125,54 @@ const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 	min-height: 0;
 }
 
+// 副歌起点：整个歌词镜头往前推一下，背景同时亮一下
+.lyric-stage.is-pushing .lyric-body {
+	transform-origin: 50% 45%;
+	animation: stage-camera 2.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lyric-stage.is-pushing::after {
+	content: "";
+	position: absolute;
+	inset: -1rem -2rem;
+	border-radius: 2rem;
+	background: radial-gradient(60% 52% at 50% 45%, rgb(255 255 255 / 9%), transparent 72%);
+	animation: stage-flash 2.9s ease;
+	pointer-events: none;
+}
+
+@keyframes stage-camera {
+	0% {
+		transform: scale(1);
+	}
+
+	16% {
+		transform: scale(1.045);
+	}
+
+	100% {
+		transform: scale(1);
+	}
+}
+
+@keyframes stage-flash {
+	0%, 100% {
+		opacity: 0;
+	}
+
+	14% {
+		opacity: 1;
+	}
+
+	60% {
+		opacity: 0.25;
+	}
+}
+
 .lyric-source {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
 	position: absolute;
 	inset-block-start: 0.4rem;
 	inset-inline-end: 0.5rem;
@@ -115,6 +183,17 @@ const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 	letter-spacing: 0.06em;
 	color: var(--stage-ink-3, rgb(205 210 238 / 52%));
 	pointer-events: none;
+
+	.lyric-ai {
+		padding: 0.02em 0.32em;
+		border-radius: 0.5em;
+		box-shadow: 0 0 0.5em rgb(168 192 255 / 30%);
+		background: rgb(168 192 255 / 22%);
+		font-style: normal;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		color: var(--stage-accent, #A8C0FF);
+	}
 }
 
 // ---------- 加载骨架 ----------

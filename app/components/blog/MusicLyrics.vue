@@ -1,17 +1,19 @@
 <script setup lang="ts">
 /**
- * 沉浸式歌词舞台：逐字高亮 + 情绪特效 + 弹簧滚动 + 自由滑动。
+ * 沉浸式歌词舞台：逐字高亮 + 13 种情绪演出 + 弹簧滚动 + 自由滑动。
  *
  * - 逐字填充用「双层背景 + background-clip:text」按当前字时值推进 background-size，
- *   文字本身就是字形蒙版，所以 HDR 填充与原来的字**严格对齐**（不会向下偏移）；
+ *   文字本身就是字形蒙版，所以 HDR 填充与原来的字严格对齐（不会向下偏移）；
  * - 滚动用 app/utils/spring.ts 的二阶弹簧，换行时带一点拉伸回弹；
- *   用户主动滚动时让出控制权，停手一会儿后自动跟回当前行；
- * - 情绪特效（放大 / 抖动 / 呢喃 / 点题句聚焦 / 唱完消散）由
- *   app/utils/lyric-effects.ts 的标签驱动，可整体关闭；
+ *   用户主动滚动时让出控制权（此时取消虚化方便看清），停手一会儿后自动跟回当前行；
+ * - 行级演出（放大/心跳/波浪/颤音/呐喊/柔光/流光/由虚到实/消散/破碎/约定/聚光灯）
+ *   与词级演出（心碎成片、光带扫过、下划线……）由 app/utils/lyric-effects.ts 的
+ *   规则产出，AI（/api/lyric-ai）在此基础上二次挑选；可整体关闭；
+ * - 唱完的「消散 / 破碎」用持续状态而不是一次性动画，避免旧行闪一下又变回原样；
  * - HDR 只在检测到 HDR 屏幕且开启时生效，浅色主题下改用蓝色 HDR。
  */
 import type { LrcLine } from '~/utils/lyric'
-import type { LyricEffect } from '~/utils/lyric-effects'
+import type { LyricEffect, WordEffects } from '~/utils/lyric-effects'
 import { formatMusicTime } from '~/stores/music'
 import { Spring } from '~/utils/spring'
 
@@ -30,8 +32,8 @@ const props = withDefaults(defineProps<{
 	anchor?: number
 	/** 小窗/面板里的紧凑排版 */
 	compact?: boolean
-	/** AI 标出的重点词：[行号][词号] -> vibrato|glow|shimmer|shatter */
-	emphasized?: Record<number, Record<number, string>>
+	/** 重点词：[行号][词号] -> 特效名 */
+	emphasized?: WordEffects
 }>(), {
 	hdr: false,
 	effectsEnabled: true,
@@ -45,13 +47,17 @@ const emit = defineEmits<{
 	seek: [time: number]
 }>()
 
+const music = useMusicStore()
+const { countdown, currentSec, duration, introGuide, outroComment } = storeToRefs(music)
+
 const rootEl = useTemplateRef<HTMLDivElement>('root')
 const trackEl = useTemplateRef<HTMLDivElement>('track')
 const colorMode = useColorMode()
 const reducedMotion = usePreferredReducedMotion()
 
-const burstIndex = ref(-1)
 const hdrSupported = ref(false)
+/** 用户正在自己滑动：这段时间不虚化，方便逐句看清 */
+const freeScroll = ref(false)
 
 const activeEffect = computed(() => props.effects[props.activeIndex])
 const spotActive = computed(() => props.effectsEnabled && activeEffect.value?.kind === 'spot')
@@ -69,6 +75,36 @@ const hdrStyle = computed(() => {
 	}
 })
 
+// 前奏导语与尾奏热评：AI 写的一句短句，只在对应段落出现
+const firstLineTime = computed(() => props.lines[0]?.time ?? 0)
+const introVisible = computed(() => !props.compact
+	&& !!introGuide.value
+	&& props.lines.length > 0
+	&& props.activeIndex < 0
+	&& currentSec.value > 0.6
+	&& currentSec.value < firstLineTime.value)
+const outroVisible = computed(() => !props.compact
+	&& !!outroComment.value
+	&& props.lines.length > 0
+	&& duration.value > 10
+	&& currentSec.value > duration.value - 12)
+/** 前奏还没开口：三点倒计时浮在歌词中央 */
+const introDots = computed(() => !props.compact && props.activeIndex < 0 && countdown.value.active)
+/** 正在唱：三点倒计时跟在当前行文字后面 */
+const inlineDots = computed(() => countdown.value.active && props.activeIndex >= 0)
+
+function emphasisClass(lineIndex: number, wordIndex: number): string {
+	if (!props.effectsEnabled)
+		return ''
+	const effect = props.emphasized?.[lineIndex]?.[wordIndex]
+	return effect ? `word-fx-${effect}` : ''
+}
+
+/** 长音词：唱到它时先亮，拖到一半开始颤 */
+function isLongWord(lineIndex: number, wordIndex: number, dur: number): boolean {
+	return lineIndex === props.activeIndex && wordIndex === props.wordIndex && dur >= 0.7
+}
+
 // ---------- 弹簧滚动 ----------
 
 const spring = new Spring(0, { stiffness: 120, damping: 21 })
@@ -81,7 +117,6 @@ let lastApplied = 0
 /** 用户手动滚动后让出控制权的时间戳 */
 let manualUntil = 0
 let manualTimer: ReturnType<typeof setTimeout> | undefined
-let burstTimer: ReturnType<typeof setTimeout> | undefined
 
 function lineEl(index: number): HTMLElement | null {
 	return trackEl.value?.querySelector<HTMLElement>(`.lyric-line[data-line="${index}"]`) ?? null
@@ -150,14 +185,16 @@ function follow(instant = false) {
 	}
 }
 
-/** 用户开始自己滑动：暂停自动跟随，过一会儿再跟回当前行 */
+/** 用户开始自己滑动：暂停自动跟随并取消虚化，过一会儿再跟回当前行 */
 function releaseFollow() {
-	manualUntil = performance.now() + 2600
+	freeScroll.value = true
+	manualUntil = performance.now() + 3000
 	clearTimeout(manualTimer)
 	manualTimer = setTimeout(() => {
 		manualUntil = 0
+		freeScroll.value = false
 		follow()
-	}, 2680)
+	}, 3080)
 }
 
 function onTouchMove() {
@@ -171,34 +208,24 @@ function onScroll() {
 	const root = rootEl.value
 	if (!root)
 		return
-	// 小于一行的位移多半是程序滚动触发的滚动事件，不算用户操作
 	if (Math.abs(root.scrollTop - lastApplied) <= 6)
 		return
 	spring.snap(root.scrollTop)
 	releaseFollow()
 }
 
-watch(() => props.activeIndex, (index, previous) => {
+watch(() => props.activeIndex, () => {
 	clearTimeout(manualTimer)
 	if (performance.now() >= manualUntil) {
 		manualUntil = 0
+		freeScroll.value = false
 		follow()
-	}
-	if (index < 0)
-		return
-	// 上一行唱完后的「消散」：放在下一行刚开始时播放，此时旧行还在视野里
-	if (previous >= 0 && props.effectsEnabled && props.effects[previous]?.dissolve) {
-		burstIndex.value = previous
-		clearTimeout(burstTimer)
-		burstTimer = setTimeout(() => {
-			if (burstIndex.value === previous)
-				burstIndex.value = -1
-		}, 900)
 	}
 })
 
 watch(() => props.lines, () => {
 	manualUntil = 0
+	freeScroll.value = false
 	const root = rootEl.value
 	if (root) {
 		spring.snap(0)
@@ -216,6 +243,7 @@ function retargetAfterLines() {
 
 function onLineClick(time: number) {
 	manualUntil = 0
+	freeScroll.value = false
 	emit('seek', time)
 	nextTick(() => follow())
 }
@@ -239,7 +267,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	resizeObserver?.disconnect()
 	clearTimeout(manualTimer)
-	clearTimeout(burstTimer)
 	if (frame)
 		cancelAnimationFrame(frame)
 })
@@ -254,8 +281,9 @@ onBeforeUnmount(() => {
 		'effects-on': effectsEnabled,
 		'has-spot': spotActive,
 		'is-compact': compact,
+		'is-free-scroll': freeScroll,
 	}"
-	:style="hdrStyle"
+	:style="{ ...hdrStyle, '--anchor': `${anchor * 100}%` }"
 	role="group"
 	aria-label="歌词，点击某一行可跳转到对应时间"
 >
@@ -265,12 +293,11 @@ onBeforeUnmount(() => {
 			:key="`${line.time}-${index}`"
 			class="lyric-line"
 			:class="[
-				`is-${effects[index]?.kind ?? 'normal'}`,
+				`fx-${effects[index]?.kind ?? 'normal'}`,
 				line.singer ? `align-${line.singer.align}` : '',
 				{
 					'active': index === activeIndex,
 					'past': index < activeIndex,
-					'burst': index === burstIndex,
 					'is-bg': line.background,
 				},
 			]"
@@ -283,33 +310,61 @@ onBeforeUnmount(() => {
 				<i aria-hidden="true" />
 				{{ line.singer.name }}
 			</span>
-			<span class="lyric-text">
-				<template v-if="line.words.length">
-					<span
-						v-for="(word, wi) in line.words"
-						:key="wi"
-						class="lyric-word"
-						:class="[
-							{
-								sung: index < activeIndex || (index === activeIndex && wi < wordIndex),
-								current: index === activeIndex && wi === wordIndex,
-							},
-							emphasized?.[index]?.[wi] ? `word-em-${emphasized[index][wi]}` : '',
-						]"
-						:style="{ '--word-dur': `${Math.max(0.12, word.dur)}s` }"
-					>{{ word.text }}</span>
-				</template>
-				<template v-else>{{ line.text }}</template>
+			<span class="lyric-anim">
+				<span class="lyric-text">
+					<template v-if="line.words.length">
+						<span
+							v-for="(word, wi) in line.words"
+							:key="wi"
+							class="lyric-word"
+							:class="[
+								{
+									'sung': index < activeIndex || (index === activeIndex && wi < wordIndex),
+									'current': index === activeIndex && wi === wordIndex,
+									'is-long': isLongWord(index, wi, word.dur),
+								},
+								emphasisClass(index, wi),
+							]"
+							:style="{
+								'--word-dur': `${Math.max(0.12, word.dur)}s`,
+								'--wi': wi,
+								'--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s`,
+							}"
+							:data-text="word.text"
+						>{{ word.text }}</span>
+					</template>
+					<template v-else>{{ line.text }}</template>
+					<BlogMusicCountdownDots
+						v-if="inlineDots && index === activeIndex"
+						class="lyric-countdown"
+					/>
+				</span>
+				<span v-if="line.roma" class="lyric-roma">{{ line.roma }}</span>
+				<span v-if="translate && line.trans" class="lyric-trans">{{ line.trans }}</span>
 			</span>
-			<span v-if="line.roma" class="lyric-roma">{{ line.roma }}</span>
-			<span v-if="translate && line.trans" class="lyric-trans">{{ line.trans }}</span>
 		</p>
 	</div>
+
+	<Transition name="lyric-note">
+		<p v-if="introVisible" class="lyric-note is-intro">
+			{{ introGuide }}
+		</p>
+	</Transition>
+	<Transition name="lyric-note">
+		<p v-if="outroVisible" class="lyric-note is-outro">
+			{{ outroComment }}
+		</p>
+	</Transition>
+	<Transition name="lyric-note">
+		<BlogMusicCountdownDots v-if="introDots" class="lyric-intro-dots" />
+	</Transition>
 </div>
 </template>
 
 <style lang="scss" scoped>
 .music-lyrics {
+	--fx-sky: #A8C8FF;
+
 	position: relative;
 	overflow: hidden auto;
 	height: 100%;
@@ -334,19 +389,21 @@ onBeforeUnmount(() => {
 	position: relative;
 	opacity: var(--line-opacity);
 	margin: 0.2em 0;
-	padding: 0.28em 0.6em 0.28em 1em;
+	padding: 0.3em 0.6em 0.3em 1em;
 	border-radius: 0.7em;
 	font-size: 1.06em;
-	line-height: 1.5;
+	line-height: 1.55;
 	text-wrap: balance;
 	color: var(--c-text-2);
 	transform: scale(var(--line-scale));
 	transform-origin: left center;
 	transition:
-		opacity 0.35s ease,
-		transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 0.45s ease,
+		transform 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+		filter 0.45s ease,
 		color 0.3s ease;
 	cursor: pointer;
+	filter: blur(1.4px);
 
 	// 行首的彩色小竖条：按情绪换色，唱到时拉长
 	&::before {
@@ -401,15 +458,15 @@ onBeforeUnmount(() => {
 		}
 	}
 
-	// 歌手名胶囊：跟随当前在唱行
+	// 歌手名胶囊：跟随当前在唱行，右对齐时贴到行尾
 	.singer-chip {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.35em;
 		position: absolute;
+		inset-block-start: -1.4em;
 		inset-inline-start: 0.9em;
-		top: -1.05em;
-		padding: 0.12em 0.6em;
+		padding: 0.14em 0.6em;
 		border: 1px solid var(--c-border);
 		border-radius: 1em;
 		background: var(--ld-bg-blur);
@@ -420,6 +477,7 @@ onBeforeUnmount(() => {
 		color: var(--c-text-2);
 		animation: singer-chip-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
 		pointer-events: none;
+		z-index: 2;
 
 		i {
 			width: 0.5em;
@@ -430,23 +488,40 @@ onBeforeUnmount(() => {
 		}
 	}
 
+	&.align-right .singer-chip {
+		inset-inline: auto 0.9em;
+	}
+
+	&.align-center .singer-chip {
+		inset-inline: 50%;
+		translate: -50% 0;
+	}
+
 	&.active {
-		--line-scale: 1.045;
+		--line-scale: 1.02;
 		--line-opacity: 1;
 		--line-bar-opacity: 0.95;
 		--word-base: var(--c-text-1);
 
 		font-weight: 600;
 		color: var(--c-text);
+		filter: none;
 
 		&::before {
 			transform: scaleY(1);
 		}
 	}
 
+	// 唱过的行保持安静；不再有任何缩放/位移，避免「唱完先缩一下又弹回来」
 	&.past {
 		--line-opacity: 0.2;
 		--line-bar-opacity: 0.1;
+	}
+
+	.lyric-anim {
+		display: inline-block;
+		position: relative;
+		max-width: 100%;
 	}
 
 	.lyric-text {
@@ -455,6 +530,7 @@ onBeforeUnmount(() => {
 
 	// 逐字：用双层背景做卡拉OK填充，字形本身就是蒙版，HDR 层与文字完全对齐
 	.lyric-word {
+		display: inline-block;
 		position: relative;
 		transition: color 0.24s ease;
 
@@ -493,24 +569,6 @@ onBeforeUnmount(() => {
 		opacity: 0.92;
 	}
 
-	// AI 重点词动效
-	.lyric-word.word-em-glow {
-		text-shadow: 0 0 0.55em var(--c-primary), 0 0 1.1em var(--c-primary-soft);
-	}
-
-	.lyric-word.word-em-vibrato {
-		animation: word-vibrato 0.16s ease-in-out infinite alternate;
-	}
-
-	.lyric-word.word-em-shimmer {
-		text-shadow: 0 0 0.5em var(--c-primary-soft), 0 0 1em var(--c-primary-soft);
-		animation: word-shimmer 1.5s ease-in-out infinite;
-	}
-
-	.lyric-word.word-em-shatter.sung {
-		animation: word-shatter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
-	}
-
 	.lyric-trans {
 		display: block;
 		margin-top: 0.1em;
@@ -519,13 +577,21 @@ onBeforeUnmount(() => {
 		color: var(--c-text-3);
 		transition: color 0.3s;
 	}
+
+	// 行内三点倒计时：苹果歌词式，跟在正在唱的那行后面
+	.lyric-countdown {
+		margin-inline-start: 0.6em;
+		font-size: 0.46em;
+		vertical-align: 0.25em;
+		color: var(--c-primary);
+	}
 }
 
-// ---------- 情绪特效 ----------
+// ---------- 行级演出 ----------
 
 .effects-on {
-	.lyric-line.is-whisper {
-		--line-scale: 0.96;
+	.lyric-line.fx-whisper {
+		--line-scale: 0.97;
 		--line-opacity: 0.2;
 		--line-accent: var(--c-text-3);
 
@@ -540,41 +606,396 @@ onBeforeUnmount(() => {
 		}
 	}
 
-	.lyric-line.is-emphasis {
-		--line-accent: var(--c-accent, #7FD7FF);
+	// 副歌宣言：整行放大到峰值再缓缓回落
+	.lyric-line.fx-swell .lyric-anim {
+		transform-origin: left center;
 	}
 
-	.lyric-line.is-emphasis.active {
-		--line-scale: 1.09;
-
-		animation: lyric-emphasis 0.45s ease-in-out 2;
+	.lyric-line.fx-swell.active .lyric-anim {
+		animation: fx-swell 2.6s cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 
-	.lyric-line.is-spot {
+	// 怦然心跳：双拍
+	.lyric-line.fx-heartbeat.active .lyric-anim {
+		animation: fx-heartbeat 1.02s ease-in-out infinite;
+	}
+
+	// 波浪：每个词依次跳起来
+	.lyric-line.fx-wave.active .lyric-word {
+		animation: fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--wi, 0) * 0.055s) 1 both;
+	}
+
+	.lyric-line.fx-wave.active .lyric-word.current {
+		animation:
+			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--wi, 0) * 0.055s) 1 both;
+	}
+
+	// 呐喊：每个字以不同节奏快速细抖
+	.lyric-line.fx-shout.active .lyric-word {
+		animation: fx-shout 0.17s steps(2, end) calc(var(--wi, 0) * 0.02s) infinite;
+	}
+
+	.lyric-line.fx-shout.active .lyric-word.current {
+		animation:
+			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			fx-shout 0.17s steps(2, end) calc(var(--wi, 0) * 0.02s) infinite;
+	}
+
+	// 句尾长音：先只放大，唱了一会儿整词才开始起伏
+	.lyric-line.fx-longtone.active .lyric-anim {
+		text-shadow: 0 0 0.9em rgb(168 192 255 / 32%);
+	}
+
+	// 温柔回忆：斜体 + 柔光
+	.lyric-line.fx-glow .lyric-anim {
+		font-style: italic;
+	}
+
+	.lyric-line.fx-glow.active .lyric-anim {
+		text-shadow:
+			0 0 0.9em rgb(150 190 255 / 45%),
+			0 0 1.8em rgb(150 190 255 / 22%);
+	}
+
+	.lyric-line.fx-glow .lyric-word.sung {
+		color: #C7DAFF;
+	}
+
+	// 真实的光：一道光带从左到右扫过
+	.lyric-line.fx-shimmer.active .lyric-anim::after {
+		content: "";
+		position: absolute;
+		inset: -0.15em -0.35em;
+		border-radius: 0.5em;
+		background: linear-gradient(105deg, transparent 36%, rgb(255 255 255 / 26%) 50%, transparent 64%);
+		background-repeat: no-repeat;
+		background-size: 220% 100%;
+		animation: fx-shimmer-sweep 2.4s ease-in-out infinite;
+		mix-blend-mode: screen;
+		pointer-events: none;
+	}
+
+	// 看清 / 看不清：由虚到实
+	.lyric-line.fx-focus .lyric-anim {
+		opacity: 0.45;
+		transition: filter 0.75s ease, opacity 0.75s ease;
+		filter: blur(0.32em);
+	}
+
+	.lyric-line.fx-focus.active .lyric-anim {
+		opacity: 1;
+		animation: fx-focus-in 1.05s cubic-bezier(0.22, 1, 0.36, 1) both;
+		filter: blur(0);
+	}
+
+	// 消散：唱完就淡出并留下空白，状态持续（不会闪回来）
+	.lyric-line.fx-dissolve.past .lyric-anim {
+		animation: fx-line-dissolve 1.9s ease 0.15s forwards;
+	}
+
+	// 破碎：唱完的瞬间碎一下再落下
+	.lyric-line.fx-shatter.past .lyric-anim {
+		animation: fx-line-shatter 1.15s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+	}
+
+	// 没能兑现的约定：先画下划线，唱完再散掉
+	.lyric-line.fx-promise .lyric-anim::after {
+		content: "";
+		position: absolute;
+		inset-block-end: -0.14em;
+		inset-inline: 0;
+		height: 0.09em;
+		border-radius: 1em;
+		background: currentcolor;
+		transform: scaleX(0);
+		transform-origin: left center;
+		transition: transform 1.2s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.lyric-line.fx-promise.active .lyric-anim::after {
+		transform: scaleX(1);
+	}
+
+	.lyric-line.fx-promise.past .lyric-anim {
+		animation: fx-line-dissolve 2.1s ease 1.2s forwards;
+	}
+
+	// 全曲点题句：聚光灯
+	.lyric-line.fx-spot {
 		--line-opacity: 0.38;
 		--line-accent: var(--c-primary);
 
 		&.active {
-			--line-scale: 1.14;
+			--line-scale: 1.12;
 			--line-opacity: 1;
 
 			letter-spacing: 0.02em;
-			text-shadow: 0 0 0.55em var(--c-primary-soft), 0 0 1.3em var(--c-primary-soft);
+			text-shadow:
+				0 0 0.55em var(--c-primary-soft),
+				0 0 1.25em var(--c-primary-soft),
+				0 0 2.2em rgb(255 196 120 / 32%);
+		}
+
+		&.active::after {
+			content: "";
+			position: absolute;
+			inset: -42% -10%;
+			border-radius: 50%;
+			background: radial-gradient(56% 56% at 50% 50%, rgb(255 190 122 / 30%), transparent 72%);
+			filter: blur(1.5rem);
+			pointer-events: none;
+			z-index: -1;
 		}
 	}
 
 	// 点题句出现时，其它歌词退后（变暗 + 轻微虚化）
 	&.has-spot .lyric-line:not(.active) {
-		--line-opacity: 0.14;
+		--line-opacity: 0.13;
 
-		transform: scale(0.96);
-		filter: blur(0.8px);
+		filter: blur(1.7px);
+	}
+}
+
+// 手动滑动时：全部歌词都清楚可读（放在行级演出之后，压过聚光灯的压暗）
+.music-lyrics.is-free-scroll {
+	.lyric-line,
+	.lyric-line.past,
+	.lyric-line.is-bg,
+	.lyric-line.fx-whisper {
+		--line-opacity: 0.66;
+
+		filter: none;
 	}
 
-	// 唱完消散：下一行开始时旧行还在视野里，能看到它碎开淡出
-	.lyric-line.burst {
-		animation: lyric-burst 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	.lyric-line.active {
+		--line-opacity: 1;
+
+		filter: none;
 	}
+
+	&.has-spot .lyric-line:not(.active) {
+		--line-opacity: 0.66;
+
+		filter: none;
+	}
+
+	// 手动翻看时把已经「消散/破碎」的句子恢复出来，否则读不到唱过的歌词
+	.lyric-line .lyric-anim {
+		opacity: 1;
+		transform: none;
+		animation: none;
+		translate: none;
+		filter: none;
+	}
+
+	.lyric-word.word-fx-dissolve,
+	.lyric-word.word-fx-shatter,
+	.lyric-word.word-fx-underline {
+		opacity: 1;
+		animation: none;
+		translate: none;
+		filter: none;
+	}
+
+	.lyric-word.word-fx-shatter::before,
+	.lyric-word.word-fx-shatter::after {
+		display: none;
+	}
+}
+
+// ---------- 词级演出 ----------
+
+// 长音词自动颤音：不看 AI，只要这个词的时值够长，唱到一半就开始起伏
+.effects-on .lyric-word.is-long.current {
+	animation:
+		lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+		fx-tremble 0.15s ease-in-out var(--tremble-delay, 0.3s) infinite alternate;
+}
+
+.lyric-word {
+	&.word-fx-glow {
+		text-shadow: 0 0 0.7em rgb(160 195 255 / 55%);
+		color: #C9DCFF;
+	}
+
+	&.word-fx-glow.sung {
+		color: #D7E5FF;
+	}
+
+	&.word-fx-shimmer:not(.current) {
+		/* stylelint-disable-next-line property-no-vendor-prefix */
+		-webkit-background-clip: text;
+		background-clip: text;
+		background-image: linear-gradient(100deg, currentcolor 22%, #FFF 46%, currentcolor 70%);
+		background-size: 250% 100%;
+		color: transparent;
+		animation: fx-word-shimmer 2.4s linear infinite;
+		-webkit-text-fill-color: transparent;
+	}
+
+	&.word-fx-shimmer.current {
+		text-shadow: 0 0 0.9em #CFE4FF;
+	}
+
+	&.word-fx-heartbeat {
+		animation: fx-heartbeat-word 0.92s ease-in-out infinite;
+	}
+
+	&.current.word-fx-heartbeat {
+		animation:
+			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			fx-heartbeat-word 0.92s ease-in-out infinite;
+	}
+
+	&.word-fx-wave {
+		animation: fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) 1 both;
+	}
+
+	&.current.word-fx-wave {
+		animation:
+			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) 1 both;
+	}
+
+	&.word-fx-shake {
+		animation: fx-tremble 0.16s ease-in-out infinite alternate;
+	}
+
+	&.current.word-fx-shake {
+		animation:
+			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			fx-tremble 0.16s ease-in-out infinite alternate;
+	}
+
+	&.word-fx-focus {
+		opacity: 0.55;
+		transition: filter 0.7s ease, opacity 0.7s ease;
+		filter: blur(0.22em);
+	}
+
+	&.word-fx-focus.current,
+	&.word-fx-focus.sung {
+		opacity: 1;
+		filter: blur(0);
+	}
+
+	&.word-fx-dissolve.sung {
+		animation: fx-word-dissolve 1.9s ease 0.15s forwards;
+	}
+
+	&.word-fx-underline {
+		position: relative;
+	}
+
+	&.word-fx-underline::after {
+		content: "";
+		position: absolute;
+		inset-block-end: -0.05em;
+		inset-inline: 0;
+		height: 0.07em;
+		border-radius: 1em;
+		background: currentcolor;
+		transform: scaleX(0);
+		transform-origin: left center;
+		transition: transform 1s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	&.word-fx-underline.current::after,
+	&.word-fx-underline.sung::after {
+		transform: scaleX(1);
+	}
+
+	&.word-fx-underline.sung {
+		animation: fx-word-dissolve 2.2s ease 1.4s forwards;
+	}
+
+	&.word-fx-swell {
+		animation: fx-word-swell 1.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+	}
+
+	&.current.word-fx-swell {
+		animation:
+			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			fx-word-swell 1.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+	}
+
+	// 破碎：整词唱完后碎成几块带字形的碎片落下
+	&.word-fx-shatter.sung {
+		animation: fx-word-shatter-base 0.95s ease forwards;
+	}
+
+	&.word-fx-shatter.sung::before,
+	&.word-fx-shatter.sung::after {
+		content: attr(data-text);
+		position: absolute;
+		opacity: 0;
+		inset: 0;
+		color: var(--c-primary);
+		pointer-events: none;
+	}
+
+	&.word-fx-shatter.sung::before {
+		clip-path: polygon(0 0, 56% 0, 48% 56%, 0 48%);
+		animation: fx-shatter-a 1s ease-out forwards;
+	}
+
+	&.word-fx-shatter.sung::after {
+		clip-path: polygon(56% 0, 100% 0, 100% 52%, 50% 58%);
+		animation: fx-shatter-b 1s ease-out forwards;
+	}
+}
+
+// 词级「持续脉动」只在正在唱的那行里动，避免背景歌词一直抖
+.effects-on .lyric-line:not(.active) {
+	.lyric-word.word-fx-shimmer,
+	.lyric-word.word-fx-heartbeat,
+	.lyric-word.word-fx-wave,
+	.lyric-word.word-fx-shake,
+	.lyric-word.word-fx-swell {
+		animation: none;
+	}
+}
+
+// ---------- 前奏导语 / 尾奏热评 / 前奏倒计时 ----------
+
+.lyric-note {
+	position: absolute;
+	inset-block-start: calc(var(--anchor, 44%) - 2.6em);
+	inset-inline: 1.4em;
+	font-size: 0.84em;
+	font-style: italic;
+	letter-spacing: 0.02em;
+	line-height: 1.7;
+	text-align: center;
+	text-wrap: balance;
+	color: var(--c-text-3);
+	pointer-events: none;
+
+	&.is-outro {
+		inset-block-start: calc(var(--anchor, 44%) - 1.4em);
+		color: var(--c-text-2);
+	}
+}
+
+.lyric-note-enter-active,
+.lyric-note-leave-active {
+	transition: opacity 0.7s ease, translate 0.7s ease;
+}
+
+.lyric-note-enter-from,
+.lyric-note-leave-to {
+	opacity: 0;
+	translate: 0 0.4em;
+}
+
+.lyric-intro-dots {
+	position: absolute;
+	inset-block-start: calc(var(--anchor, 44%) + 0.4em);
+	inset-inline-start: 1.3em;
+	font-size: 1.2em;
+	color: var(--c-primary);
+	pointer-events: none;
 }
 
 // ---------- HDR 歌词 ----------
@@ -586,13 +1007,13 @@ onBeforeUnmount(() => {
 			linear-gradient(var(--word-base), var(--word-base));
 	}
 
-	.lyric-line.is-whisper .lyric-word.current {
+	.lyric-line.fx-whisper .lyric-word.current {
 		background-image:
 			var(--hdr-whisper),
 			linear-gradient(var(--word-base), var(--word-base));
 	}
 
-	.lyric-line.is-spot {
+	.lyric-line.fx-spot {
 		.lyric-word.sung,
 		.lyric-word.current {
 			/* stylelint-disable-next-line property-no-vendor-prefix */
@@ -612,17 +1033,30 @@ onBeforeUnmount(() => {
 // ---------- 小窗紧凑排版 ----------
 
 .music-lyrics.is-compact {
+	border-radius: 0.8rem;
+
+	// 小窗的底是一张被磨砂的封面，颜色偏亮；压一层暗纱保证歌词读得清
+	background: linear-gradient(180deg, rgb(8 10 18 / 48%) 0%, rgb(8 10 18 / 18%) 60%, rgb(8 10 18 / 42%) 100%);
 	mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
 
 	.lyric-line {
+		--line-opacity: 0.5;
+
 		margin: 0.12em 0;
 		padding: 0.2em 0.4em 0.2em 0.85em;
 		font-size: 0.94em;
 		line-height: 1.45;
+		filter: blur(0.75px);
 
 		&::before {
 			inset-inline-start: 0.24em;
 			width: 2px;
+		}
+
+		&.active {
+			--line-opacity: 1;
+
+			filter: none;
 		}
 	}
 
@@ -632,7 +1066,7 @@ onBeforeUnmount(() => {
 	}
 
 	.singer-chip {
-		top: -0.95em;
+		inset-block-start: -1.25em;
 		font-size: 0.62em;
 	}
 
@@ -640,8 +1074,8 @@ onBeforeUnmount(() => {
 		font-size: 0.7em;
 	}
 
-	.lyric-line.is-spot.active {
-		--line-scale: 1.07;
+	.lyric-line.fx-spot.active {
+		--line-scale: 1.04;
 	}
 
 	.lyric-trans {
@@ -649,54 +1083,246 @@ onBeforeUnmount(() => {
 	}
 }
 
+// ---------- 动画 ----------
+
 @keyframes singer-chip-in {
 	from {
 		opacity: 0;
-		transform: translateY(0.3em);
 	}
 
 	to {
 		opacity: 1;
-		transform: translateY(0);
 	}
 }
 
-@keyframes word-vibrato {
-	from {
-		transform: translateY(0.04em);
-	}
-
-	to {
-		transform: translateY(-0.05em);
-	}
-}
-
-@keyframes word-shimmer {
-	0%, 100% {
-		opacity: 0.9;
-		filter: brightness(1);
-	}
-
-	50% {
-		opacity: 1;
-		filter: brightness(1.35);
-	}
-}
-
-@keyframes word-shatter {
+@keyframes fx-swell {
 	0% {
-		opacity: 1;
 		transform: scale(1);
 	}
 
-	40% {
-		opacity: 0.9;
-		transform: scale(1.12);
+	16% {
+		transform: scale(1.085);
+	}
+
+	52% {
+		transform: scale(1.05);
 	}
 
 	100% {
-		opacity: 0.5;
-		transform: scale(0.96);
+		transform: scale(1.015);
+	}
+}
+
+@keyframes fx-heartbeat {
+	0%, 42%, 100% {
+		transform: scale(1);
+	}
+
+	10% {
+		transform: scale(1.07);
+	}
+
+	20% {
+		transform: scale(1);
+	}
+
+	30% {
+		transform: scale(1.045);
+	}
+}
+
+@keyframes fx-heartbeat-word {
+	0%, 42%, 100% {
+		transform: scale(1);
+	}
+
+	10% {
+		transform: scale(1.16);
+	}
+
+	20% {
+		transform: scale(1);
+	}
+
+	30% {
+		transform: scale(1.1);
+	}
+}
+
+@keyframes fx-wave {
+	0%, 100% {
+		translate: 0 0;
+	}
+
+	32% {
+		translate: 0 -0.22em;
+	}
+
+	62% {
+		translate: 0 0.05em;
+	}
+}
+
+@keyframes fx-shout {
+	0% {
+		rotate: -0.5deg;
+		translate: -0.02em 0;
+	}
+
+	100% {
+		rotate: 0.5deg;
+		translate: 0.02em 0;
+	}
+}
+
+@keyframes fx-tremble {
+	from {
+		rotate: -0.6deg;
+		translate: -0.022em 0;
+	}
+
+	to {
+		rotate: 0.6deg;
+		translate: 0.022em 0;
+	}
+}
+
+@keyframes fx-shimmer-sweep {
+	0% {
+		background-position: 120% 0;
+	}
+
+	100% {
+		background-position: -40% 0;
+	}
+}
+
+@keyframes fx-word-shimmer {
+	0% {
+		background-position: 180% 0;
+	}
+
+	100% {
+		background-position: -80% 0;
+	}
+}
+
+@keyframes fx-focus-in {
+	0% {
+		opacity: 0.2;
+		filter: blur(8px);
+	}
+
+	55% {
+		opacity: 0.72;
+		filter: blur(1.4px);
+	}
+
+	100% {
+		opacity: 1;
+		filter: blur(0);
+	}
+}
+
+@keyframes fx-line-dissolve {
+	0% {
+		opacity: 1;
+		translate: 0 0;
+		filter: blur(0);
+	}
+
+	100% {
+		opacity: 0.04;
+		translate: 0 -0.35em;
+		filter: blur(0.22em);
+	}
+}
+
+@keyframes fx-line-shatter {
+	0% {
+		opacity: 1;
+		transform: none;
+		filter: blur(0);
+	}
+
+	14% {
+		opacity: 0.95;
+		transform: scale(1.1) rotate(-1.2deg);
+	}
+
+	34% {
+		opacity: 0.8;
+		transform: scale(0.98) rotate(1.6deg) translateY(0.08em);
+	}
+
+	100% {
+		opacity: 0;
+		transform: scale(0.9) translateY(0.34em);
+		filter: blur(3px);
+	}
+}
+
+@keyframes fx-word-dissolve {
+	to {
+		opacity: 0.06;
+		translate: 0 -0.42em;
+		filter: blur(0.2em);
+	}
+}
+
+@keyframes fx-word-swell {
+	0% {
+		transform: scale(1);
+	}
+
+	30% {
+		transform: scale(1.28);
+	}
+
+	100% {
+		transform: scale(1.05);
+	}
+}
+
+@keyframes fx-word-shatter-base {
+	0% {
+		opacity: 1;
+	}
+
+	35% {
+		opacity: 0.7;
+	}
+
+	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes fx-shatter-a {
+	0% {
+		opacity: 1;
+		rotate: 0deg;
+		translate: 0 0;
+	}
+
+	100% {
+		opacity: 0;
+		rotate: -20deg;
+		translate: -0.22em 0.75em;
+	}
+}
+
+@keyframes fx-shatter-b {
+	0% {
+		opacity: 1;
+		rotate: 0deg;
+		translate: 0 0;
+	}
+
+	100% {
+		opacity: 0;
+		rotate: 16deg;
+		translate: 0.24em 0.9em;
 	}
 }
 
@@ -710,49 +1336,16 @@ onBeforeUnmount(() => {
 	}
 }
 
-@keyframes lyric-emphasis {
-	0%, 100% {
-		transform: scale(var(--line-scale)) translateX(0);
-	}
-
-	20% {
-		transform: scale(var(--line-scale)) translateX(-0.06em) rotate(-0.4deg);
-	}
-
-	55% {
-		transform: scale(var(--line-scale)) translateX(0.05em) rotate(0.35deg);
-	}
-
-	80% {
-		transform: scale(var(--line-scale)) translateX(-0.03em);
-	}
-}
-
-@keyframes lyric-burst {
-	0% {
-		opacity: 1;
-		transform: scale(var(--line-scale)) translateY(0);
-	}
-
-	30% {
-		opacity: 0.92;
-		transform: scale(1.05) translateY(-0.06em);
-	}
-
-	100% {
-		opacity: 0.05;
-		transform: scale(0.92) translateY(0.16em);
-	}
-}
-
 @media (prefers-reduced-motion: reduce) {
 	.lyric-line {
 		transition: opacity 0.2s;
+	}
 
-		&.is-emphasis.active,
-		&.burst {
-			animation: none;
-		}
+	.effects-on .lyric-line .lyric-anim,
+	.effects-on .lyric-line .lyric-word,
+	.effects-on .lyric-line .lyric-word::before,
+	.effects-on .lyric-line .lyric-word::after {
+		animation: none;
 	}
 
 	.lyric-word.current {
