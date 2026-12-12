@@ -12,17 +12,22 @@ const props = withDefaults(defineProps<{
 	needsGesture?: boolean
 	/** 音频元信息加载失败（duration === 0）：点播放键重试 */
 	audioFailed?: boolean
+	/** 封面是否展开（控制条上的封面开关用） */
+	coverVisible?: boolean
 }>(), {
 	needsGesture: false,
 	audioFailed: false,
+	coverVisible: true,
 })
 
 const emit = defineEmits<{
 	openPlaylist: []
+	toggleCover: []
+	share: []
 }>()
 
 const store = useMusicStore()
-const { playing, currentSec, duration, mode, volume, muted } = storeToRefs(store)
+const { playing, currentSec, duration, mode, volume, muted, settings, chorusRange } = storeToRefs(store)
 const toast = useToast()
 
 const trackEl = useTemplateRef<HTMLDivElement>('track')
@@ -39,6 +44,25 @@ const MODE_META = {
 
 const modeMeta = computed(() => MODE_META[mode.value] ?? MODE_META.list)
 const modeTitle = computed(() => `播放模式：${modeMeta.value.label}`)
+
+/** 进度条上标出网易云高潮（副歌）区间 */
+const chorusStyle = computed(() => {
+	const range = chorusRange.value
+	if (!range || duration.value <= 0)
+		return null
+	const start = Math.max(0, Math.min(1, range.start / duration.value))
+	const end = Math.max(start, Math.min(1, range.end / duration.value))
+	if (end - start < 0.01)
+		return null
+	return {
+		insetInlineStart: `${(start * 100).toFixed(2)}%`,
+		width: `${((end - start) * 100).toFixed(2)}%`,
+	}
+})
+
+function toggleSetting(key: 'translate' | 'phonetic' | 'serif' | 'effects' | 'hdr' | 'comments') {
+	store.setSetting(key, !store.settings[key])
+}
 
 const showGestureHalo = computed(() => !playing.value && !!store.currentSong && props.needsGesture)
 const showAudioFailed = computed(() => !playing.value && props.audioFailed)
@@ -187,60 +211,107 @@ function openPlaylist() {
 <template>
 <footer class="stage-controls">
 	<div class="controls-inner">
-		<div class="controls-main">
-			<div class="controls-cluster">
-				<div class="progress-block">
-					<span class="time-label current" :class="{ previewing: previewRatio !== null }">{{ currentLabel }}</span>
-					<div
-						ref="track"
-						class="progress-track"
-						:class="{ dragging }"
-						role="slider"
-						tabindex="0"
-						aria-label="播放进度，左右方向键微调 5 秒"
-						aria-valuemin="0"
-						:aria-valuemax="Math.round(duration)"
-						:aria-valuenow="Math.round(previewSec)"
-						:aria-valuetext="`${currentLabel} / ${durationLabel}`"
-						@pointerdown="onTrackDown"
-						@pointermove="onTrackMove"
-						@pointerup="onTrackUp"
-						@pointercancel="onTrackCancel"
-						@keydown="onTrackKey"
-					>
-						<span class="progress-rail" aria-hidden="true" />
-						<span class="progress-fill" :style="{ transform: `scaleX(${ratio})` }" aria-hidden="true" />
-						<span class="progress-thumb" :style="{ insetInlineStart: `${ratio * 100}%` }" aria-hidden="true" />
-					</div>
-					<span class="time-label total">{{ durationLabel }}</span>
-				</div>
+		<div class="progress-block">
+			<span class="time-label current" :class="{ previewing: previewRatio !== null }">{{ currentLabel }}</span>
+			<div
+				ref="track"
+				class="progress-track"
+				:class="{ dragging }"
+				role="slider"
+				tabindex="0"
+				aria-label="播放进度，左右方向键微调 5 秒"
+				aria-valuemin="0"
+				:aria-valuemax="Math.round(duration)"
+				:aria-valuenow="Math.round(previewSec)"
+				:aria-valuetext="`${currentLabel} / ${durationLabel}`"
+				@pointerdown="onTrackDown"
+				@pointermove="onTrackMove"
+				@pointerup="onTrackUp"
+				@pointercancel="onTrackCancel"
+				@keydown="onTrackKey"
+			>
+				<span class="progress-rail" aria-hidden="true">
+					<span v-if="chorusStyle" class="progress-chorus" :style="chorusStyle" />
+				</span>
+				<span class="progress-fill" :style="{ transform: `scaleX(${ratio})` }" aria-hidden="true" />
+				<span class="progress-thumb" :style="{ insetInlineStart: `${ratio * 100}%` }" aria-hidden="true" />
+			</div>
+			<span class="time-label total">{{ durationLabel }}</span>
+		</div>
 
-				<div class="transport">
-					<button type="button" class="transport-btn" :title="modeTitle" aria-label="切换播放模式" @click="store.cycleMode()">
-						<Icon :name="modeMeta.icon" />
-					</button>
-					<button type="button" class="transport-btn" title="上一首" aria-label="上一首" @click="store.step(-1)">
-						<Icon name="tabler:player-skip-back-filled" />
-					</button>
-					<div class="play-wrap">
-						<button
-							type="button"
-							class="transport-btn play-btn"
-							:class="{ 'needs-gesture': showGestureHalo, 'is-retrying': retrying, 'is-failed': showAudioFailed }"
-							:title="playTitle"
-							:aria-label="playAria"
-							@click="onPlayClick"
-						>
-							<Icon :name="playIcon" />
-						</button>
-					</div>
-					<button type="button" class="transport-btn" title="下一首" aria-label="下一首" @click="store.stepNext()">
-						<Icon name="tabler:player-skip-forward-filled" />
-					</button>
-					<button type="button" class="transport-btn" title="播放列表" aria-label="打开播放列表" @click="openPlaylist">
-						<Icon name="tabler:playlist" />
+		<div class="transport-row">
+			<div class="transport">
+				<button type="button" class="transport-btn" :title="modeTitle" aria-label="切换播放模式" @click="store.cycleMode()">
+					<Icon :name="modeMeta.icon" />
+				</button>
+				<button type="button" class="transport-btn" title="上一首" aria-label="上一首" @click="store.step(-1)">
+					<Icon name="tabler:player-skip-back-filled" />
+				</button>
+				<div class="play-wrap">
+					<button
+						type="button"
+						class="transport-btn play-btn"
+						:class="{ 'needs-gesture': showGestureHalo, 'is-retrying': retrying, 'is-failed': showAudioFailed }"
+						:title="playTitle"
+						:aria-label="playAria"
+						@click="onPlayClick"
+					>
+						<Icon :name="playIcon" />
 					</button>
 				</div>
+				<button type="button" class="transport-btn" title="下一首" aria-label="下一首" @click="store.stepNext()">
+					<Icon name="tabler:player-skip-forward-filled" />
+				</button>
+				<button type="button" class="transport-btn" title="播放列表" aria-label="打开播放列表" @click="openPlaylist">
+					<Icon name="tabler:playlist" />
+				</button>
+			</div>
+
+			<div class="quick-pill" role="group" aria-label="播放器快捷开关">
+				<button
+					type="button"
+					class="quick-btn"
+					:class="{ active: props.coverVisible }"
+					:title="props.coverVisible ? '收起封面，专注歌词' : '显示封面'"
+					:aria-label="props.coverVisible ? '收起封面' : '显示封面'"
+					@click="emit('toggleCover')"
+				>
+					<Icon :name="props.coverVisible ? 'tabler:photo' : 'tabler:photo-off'" />
+				</button>
+				<button type="button" class="quick-btn" title="分享带进度的播放链接" aria-label="分享带进度的播放链接" @click="emit('share')">
+					<Icon name="tabler:link" />
+				</button>
+				<button
+					type="button"
+					class="quick-btn"
+					:class="{ active: settings.comments }"
+					:title="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
+					:aria-label="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
+					@click="toggleSetting('comments')"
+				>
+					<Icon name="tabler:message-2" />
+				</button>
+				<button
+					type="button"
+					class="quick-btn"
+					:class="{ active: settings.effects }"
+					:title="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
+					:aria-label="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
+					@click="toggleSetting('effects')"
+				>
+					<Icon name="tabler:sparkles" />
+				</button>
+				<button
+					type="button"
+					class="quick-btn is-hdr"
+					:class="{ active: settings.hdr }"
+					:title="settings.hdr ? '关闭 HDR 亮屏' : '开启 HDR 亮屏'"
+					:aria-label="settings.hdr ? '关闭 HDR 亮屏' : '开启 HDR 亮屏'"
+					@click="toggleSetting('hdr')"
+				>
+					<Icon name="tabler:sun-high" />
+					<span>HDR</span>
+				</button>
 			</div>
 		</div>
 
@@ -266,6 +337,49 @@ function openPlaylist() {
 					aria-label="音量"
 					@input="onVolumeInput"
 				>
+			</div>
+
+			<div class="utility-actions">
+				<button
+					type="button"
+					class="utility-btn"
+					:class="{ active: settings.phonetic }"
+					:title="settings.phonetic ? '隐藏注音' : '显示注音（拼音/罗马音/音标）'"
+					:aria-label="settings.phonetic ? '隐藏注音' : '显示注音'"
+					@click="toggleSetting('phonetic')"
+				>
+					<Icon name="tabler:world" />
+				</button>
+				<button
+					type="button"
+					class="utility-btn"
+					:class="{ active: settings.translate }"
+					:title="settings.translate ? '隐藏歌词翻译' : '显示歌词翻译'"
+					:aria-label="settings.translate ? '隐藏歌词翻译' : '显示歌词翻译'"
+					@click="toggleSetting('translate')"
+				>
+					<Icon name="tabler:language" />
+				</button>
+				<button
+					type="button"
+					class="utility-btn"
+					:class="{ active: settings.serif }"
+					:title="settings.serif ? '切换为无衬线歌词' : '切换为有笔锋的衬线歌词'"
+					:aria-label="settings.serif ? '无衬线歌词' : '衬线歌词'"
+					@click="toggleSetting('serif')"
+				>
+					<Icon name="tabler:typography" />
+				</button>
+				<a
+					class="utility-btn"
+					:href="store.currentSong ? `https://music.163.com/song?id=${encodeURIComponent(store.currentSong.id)}` : 'https://music.163.com/'"
+					target="_blank"
+					rel="noopener noreferrer"
+					title="在网易云音乐打开"
+					aria-label="在网易云音乐打开"
+				>
+					<Icon name="tabler:brand-netease-music" />
+				</a>
 			</div>
 		</div>
 	</div>
@@ -355,11 +469,22 @@ function openPlaylist() {
 }
 
 .progress-rail {
+	overflow: hidden;
+	box-shadow: 0 0.18rem 0.55rem rgb(0 0 0 / 30%);
 	background: rgb(255 255 255 / 18%);
 }
 
+// 网易云标注的副歌区间：轨道上更亮的一段
+.progress-chorus {
+	position: absolute;
+	inset-block: 0;
+	border-radius: 1rem;
+	box-shadow: 0 0 0.7rem rgb(255 255 255 / 22%);
+	background: rgb(255 255 255 / 40%);
+}
+
 .progress-fill {
-	box-shadow: 0 0 0.6rem rgb(168 192 255 / 40%);
+	box-shadow: 0 0 0.6rem rgb(168 192 255 / 40%), 0 0.16rem 0.5rem rgb(0 0 0 / 28%);
 	background: linear-gradient(90deg, #E6ECFF, #A8C0FF);
 	transform-origin: left center;
 	transition: transform 0.2s linear;
@@ -387,12 +512,72 @@ function openPlaylist() {
 
 // ---------- 传输键 ----------
 
+// 播放键居中；右侧是一组快捷开关胶囊（封面 / 分享 / 热评 / 特效 / HDR）
+.transport-row {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	position: relative;
+	width: 100%;
+	margin-top: clamp(0.5rem, 1.1vh, 0.9rem);
+}
+
 .transport {
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	gap: clamp(0.9rem, 4.2vw, 2.6rem);
 	width: 100%;
+}
+
+.quick-pill {
+	display: flex;
+	align-items: center;
+	gap: 0.12rem;
+	position: absolute;
+	inset-inline-end: 0;
+	padding: 0.26rem;
+	border: 1px solid rgb(255 255 255 / 10%);
+	border-radius: 2rem;
+	box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 28%);
+	background: rgb(18 21 31 / 72%);
+	backdrop-filter: blur(0.8rem) saturate(1.15);
+}
+
+.quick-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.22rem;
+	width: 1.9rem;
+	height: 1.9rem;
+	border-radius: 50%;
+	font-size: 1rem;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+	transition: background-color 0.16s, color 0.16s;
+
+	&:hover {
+		background: rgb(255 255 255 / 12%);
+		color: var(--stage-ink, #F7F8FF);
+	}
+
+	&.active {
+		color: var(--stage-accent, #A8C0FF);
+	}
+
+	&.is-hdr {
+		width: auto;
+		padding-inline: 0.55rem 0.7rem;
+		border-radius: 1rem;
+		font-size: 0.62rem;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
 }
 
 .transport-btn {
@@ -478,7 +663,7 @@ function openPlaylist() {
 	}
 }
 
-// ---------- 工具行（音量） ----------
+// ---------- 工具行（音量 + 注音/翻译/字体） ----------
 
 .utility {
 	display: flex;
@@ -487,6 +672,38 @@ function openPlaylist() {
 	gap: 0.8rem;
 	min-height: 2.2rem;
 	margin-top: 0.55rem;
+}
+
+.utility-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.2rem;
+}
+
+.utility-btn {
+	display: grid;
+	place-items: center;
+	width: 2.2rem;
+	height: 2.2rem;
+	border-radius: 50%;
+	font-size: 1.05rem;
+	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+	transition: background-color 0.16s, color 0.16s;
+
+	&:hover {
+		background: rgb(255 255 255 / 9%);
+		color: var(--stage-ink, #F7F8FF);
+	}
+
+	&.active {
+		background: rgb(168 192 255 / 16%);
+		color: var(--stage-accent, #A8C0FF);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--stage-accent, #A8C0FF);
+		outline-offset: 2px;
+	}
 }
 
 .volume-group {
@@ -640,6 +857,25 @@ function openPlaylist() {
 
 	.transport {
 		gap: clamp(0.7rem, 7vw, 1.7rem);
+	}
+
+	.transport-row {
+		flex-wrap: wrap;
+		row-gap: 0.35rem;
+	}
+
+	.quick-pill {
+		position: static;
+		margin-inline: auto;
+	}
+
+	.utility-actions {
+		gap: 0.1rem;
+	}
+
+	.utility-btn {
+		width: 2.5rem;
+		height: 2.5rem;
 	}
 
 	.transport-btn {

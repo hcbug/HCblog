@@ -46,6 +46,12 @@ export interface MusicSettings {
 	hdr: boolean
 	effects: boolean
 	translate: boolean
+	/** 注音（普通话拼音 / 粤语·日语罗马音） */
+	phonetic: boolean
+	/** 歌词用有笔锋的衬线字体 */
+	serif: boolean
+	/** 显示网易云热评 */
+	comments: boolean
 	/** 是否在悬浮胶囊里显示歌词条（上一版的「歌词常驻」开关） */
 	capsuleLyric: boolean
 }
@@ -56,7 +62,7 @@ const STORAGE_PROGRESS = 'music-player.progress'
 const STORAGE_SETTINGS = 'music-player.settings'
 /** 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效 */
 const CACHE_TTL = 5 * 60 * 1000
-const DEFAULT_SETTINGS: MusicSettings = { hdr: true, effects: true, translate: true, capsuleLyric: true }
+const DEFAULT_SETTINGS: MusicSettings = { hdr: true, effects: true, translate: true, phonetic: true, serif: false, comments: true, capsuleLyric: true }
 
 export function formatMusicTime(sec: number): string {
 	if (!Number.isFinite(sec) || sec < 0)
@@ -119,6 +125,8 @@ export const useMusicStore = defineStore('music', () => {
 	/** AI 前奏导语 / 尾奏热评 */
 	const introGuide = ref('')
 	const outroComment = ref('')
+	/** 网易云标注的高潮（副歌）区间，进度条上高亮 */
+	const chorusRange = ref<{ start: number, end: number } | null>(null)
 
 	const settings = ref<MusicSettings>({ ...DEFAULT_SETTINGS })
 
@@ -130,6 +138,7 @@ export const useMusicStore = defineStore('music', () => {
 	let pendingSeek = 0
 	let lrcFetchSeq = 0
 	const lyricCache = new Map<string, { lines: LrcLine[], analysis: LyricAnalysis, source: LyricsSource }>()
+	const chorusCache = new Map<string, { start: number, end: number } | null>()
 
 	const currentSong = computed(() => songs.value[currentIdx.value])
 	const currentLine = computed(() => lrcLines.value[lrcIndex.value])
@@ -493,6 +502,146 @@ export const useMusicStore = defineStore('music', () => {
 		}
 	}
 
+	/** 网易云高潮区间（副歌），进度条用；失败静默 */
+	async function loadChorus(id: string) {
+		const cached = chorusCache.get(id)
+		if (cached !== undefined) {
+			if (currentSong.value?.id === id)
+				chorusRange.value = cached
+			return
+		}
+		try {
+			const data = await $fetch<{ start: number, end: number } | null>('/api/chorus', {
+				params: { id },
+				timeout: 8000,
+			})
+			chorusCache.set(id, data)
+			if (currentSong.value?.id === id)
+				chorusRange.value = data
+		}
+		catch {
+			chorusCache.set(id, null)
+		}
+	}
+
+	/**
+	 * 注音自动补全：
+	 * - 普通话（含汉字、无假名、也没有现成罗马音）→ pinyin-pro 生成拼音；
+	 * - 英文句子 → CMU 发音词典转成 IPA 音标；
+	 * - 粤语 / 日语已有 TTML 或网易云罗马音，直接用现成数据，不重复生成。
+	 */
+	const KANA_RE = /[\u3040-\u30FF]/
+	const HAN_RE = /[\u3400-\u9FFF]/
+	const ARPABET_IPA: Record<string, string> = {
+		AA: 'ɑ',
+		AE: 'æ',
+		AH: 'ʌ',
+		AO: 'ɔ',
+		AW: 'aʊ',
+		AY: 'aɪ',
+		B: 'b',
+		CH: 'tʃ',
+		D: 'd',
+		DH: 'ð',
+		EH: 'ɛ',
+		ER: 'ɝ',
+		EY: 'eɪ',
+		F: 'f',
+		G: 'ɡ',
+		HH: 'h',
+		IH: 'ɪ',
+		IY: 'i',
+		JH: 'dʒ',
+		K: 'k',
+		L: 'l',
+		M: 'm',
+		N: 'n',
+		NG: 'ŋ',
+		OW: 'oʊ',
+		OY: 'ɔɪ',
+		P: 'p',
+		R: 'ɹ',
+		S: 's',
+		SH: 'ʃ',
+		T: 't',
+		TH: 'θ',
+		UH: 'ʊ',
+		UW: 'u',
+		V: 'v',
+		W: 'w',
+		Y: 'j',
+		Z: 'z',
+		ZH: 'ʒ',
+	}
+
+	function arpabetToIpa(arpabet: string): string {
+		return arpabet.split(/\s+/).map((phone) => {
+			const base = phone.replace(/\d/g, '')
+			if (base === 'AH' && phone.endsWith('0'))
+				return 'ə'
+			if (base === 'ER' && phone.endsWith('0'))
+				return 'ɚ'
+			return ARPABET_IPA[base] ?? ''
+		}).join('')
+	}
+
+	const pronPending = new Set<string>()
+	async function generatePronounce(lines: LrcLine[], songId: string) {
+		if (!settings.value.phonetic || !lines.length || pronPending.has(songId))
+			return
+		pronPending.add(songId)
+		try {
+			const hasKana = lines.some(line => KANA_RE.test(line.text))
+			const hasRoma = lines.some(line => !!line.roma)
+			const hanLines = lines.filter(line => HAN_RE.test(line.text) && !line.roma)
+			const englishLines = lines.filter(line =>
+				!(HAN_RE.test(line.text) || KANA_RE.test(line.text))
+				&& /[A-Z]{2}/i.test(line.text)
+				&& !line.roma,
+			)
+			let changed = false
+
+			// 普通话拼音：整首歌都没有现成罗马音、也没有假名时才生成
+			if (!hasKana && !hasRoma && hanLines.length) {
+				const { pinyin } = await import('pinyin-pro')
+				if (currentSong.value?.id !== songId)
+					return
+				for (const line of hanLines) {
+					line.pron = pinyin(line.text, { toneType: 'symbol', type: 'string', nonZh: 'consecutive' }).replace(/\s+/g, ' ').trim()
+					changed = true
+				}
+			}
+
+			// 英文音标
+			if (englishLines.length) {
+				const module = await import('cmu-pronouncing-dictionary') as unknown as {
+					dictionary?: Record<string, string>
+					default?: { dictionary?: Record<string, string> }
+				}
+				const dictionary = module.dictionary ?? module.default?.dictionary ?? {} as Record<string, string>
+				if (currentSong.value?.id !== songId)
+					return
+				for (const line of englishLines) {
+					const ipa = line.text.replace(/[A-Z][A-Z'’-]*/gi, (word) => {
+						const phones = dictionary[word.toLowerCase()] ?? dictionary[word.toLowerCase().replace(/’/g, '\'')]
+						return phones ? arpabetToIpa(phones) : word
+					})
+					if (ipa.trim()) {
+						line.pron = ipa
+						changed = true
+					}
+				}
+			}
+
+			if (changed)
+				lrcLines.value = [...lrcLines.value]
+		}
+		catch {}
+		finally {
+			pronPending.delete(songId)
+		}
+	}
+
 	/** 网易云歌词 → 平台歌词行（yrc 逐字优先），附带翻译/音译并过滤署名行 */
 	function buildPlatformLines(payload: { lyric?: string, tlyric?: string, yrc?: string, romalrc?: string } | null): { lines: LrcLine[], source: LyricsSource } {
 		if (!payload)
@@ -687,6 +836,9 @@ export const useMusicStore = defineStore('music', () => {
 		const el = audio
 		if (el)
 			syncLyric(el.currentTime)
+		const songId = currentSong.value?.id
+		if (songId)
+			void generatePronounce(lines, songId)
 	}
 
 	// ---------- 播放控制 ----------
@@ -696,8 +848,10 @@ export const useMusicStore = defineStore('music', () => {
 		keepPlaying = autoplay
 		playing.value = false
 		pendingSeek = startAt
+		chorusRange.value = null
 		loadLyrics(song)
 		void loadSongDetail(song)
+		void loadChorus(song.id)
 		el.src = audioUrl(song)
 		el.load()
 		updateMediaSession()
@@ -784,11 +938,7 @@ export const useMusicStore = defineStore('music', () => {
 			playAt(0)
 			return
 		}
-		// 播了一会儿时点「上一首」应重播当前曲
-		if (offset < 0 && currentSec.value > 3) {
-			seekTo(0)
-			return
-		}
+		// 无论播了多久，上一首/下一首都切到相邻歌曲，不回到当前曲开头
 		let next = currentIdx.value + offset
 		if (next < 0)
 			next = songs.value.length - 1
@@ -854,6 +1004,11 @@ export const useMusicStore = defineStore('music', () => {
 
 	function setSetting(key: keyof MusicSettings, value: boolean) {
 		settings.value = { ...settings.value, [key]: value }
+		if (key === 'phonetic' && value) {
+			const songId = currentSong.value?.id
+			if (songId)
+				void generatePronounce(lrcLines.value, songId)
+		}
 		try {
 			localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings.value))
 		}
@@ -983,6 +1138,7 @@ export const useMusicStore = defineStore('music', () => {
 		aiReady,
 		introGuide,
 		outroComment,
+		chorusRange,
 		loadAiEffects,
 		settings,
 		// getters

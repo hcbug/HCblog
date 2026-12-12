@@ -43,7 +43,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
 	playMv: []
 	closeMv: []
-	expandMv: []
 }>()
 
 const videoEl = useTemplateRef<HTMLVideoElement>('cover-video')
@@ -65,7 +64,7 @@ function syncVideo(force = false) {
 	if (!Number.isFinite(el.duration) || el.duration <= 0)
 		return
 	const target = Math.max(0, Math.min(targetTime(), el.duration - 0.06))
-	if (force || Math.abs(el.currentTime - target) > 0.32)
+	if (force || Math.abs(el.currentTime - target) > 0.9)
 		el.currentTime = target
 	el.muted = true
 	el.volume = 0
@@ -97,21 +96,8 @@ watch(() => props.mvOn, async (on) => {
 <template>
 <figure class="stage-cover" :class="{ playing, 'is-mv': mvOn }">
 	<div class="cover-frame">
-		<video
-			v-if="mvOn && mvSrc"
-			ref="cover-video"
-			class="cover-video"
-			:src="mvSrc"
-			:poster="pic"
-			muted
-			playsinline
-			preload="auto"
-			disablepictureinpicture
-			@loadedmetadata="syncVideo(true)"
-			@canplay="syncVideo()"
-		/>
 		<img
-			v-else-if="pic"
+			v-if="pic"
 			class="cover-img"
 			:src="pic"
 			:alt="name ? `${name} 封面` : '歌曲封面'"
@@ -122,6 +108,18 @@ watch(() => props.mvOn, async (on) => {
 		<div v-else class="cover-fallback" aria-hidden="true">
 			<Icon name="tabler:music" />
 		</div>
+		<video
+			v-if="mvOn && mvSrc"
+			ref="cover-video"
+			class="cover-video"
+			:src="mvSrc"
+			muted
+			playsinline
+			preload="auto"
+			disablepictureinpicture
+			@loadedmetadata="syncVideo(true)"
+			@canplay="syncVideo()"
+		/>
 		<span class="cover-gloss" aria-hidden="true" />
 
 		<template v-if="mvOn">
@@ -132,15 +130,6 @@ watch(() => props.mvOn, async (on) => {
 			>
 				<Icon name="tabler:photo" />
 				封面
-			</button>
-			<button
-				type="button"
-				class="cover-expand"
-				title="放大 MV"
-				aria-label="放大 MV"
-				@click.stop="emit('expandMv')"
-			>
-				<Icon name="tabler:arrows-maximize" />
 			</button>
 		</template>
 
@@ -198,13 +187,12 @@ watch(() => props.mvOn, async (on) => {
 		box-shadow 0.55s ease;
 }
 
-// 播放时的「变大 / 回弹」：只动 transform 与阴影，不参与布局
-.stage-cover.playing .cover-frame {
+// 播放时只加强光晕；切歌时封面不再做「逐渐变大」动画
+.stage-cover.playing:not(.is-mv) .cover-frame {
 	box-shadow:
 		inset 0 0 0 1px rgb(255 255 255 / 22%),
 		0 1.9rem 4.2rem rgb(3 5 14 / 62%),
 		0 0 3.2rem rgb(140 168 255 / 26%);
-	transform: scale(1.028);
 }
 
 .cover-img,
@@ -213,12 +201,30 @@ watch(() => props.mvOn, async (on) => {
 	width: 100%;
 	height: 100%;
 	image-rendering: auto;
-	object-fit: cover;
 	object-position: center;
 }
 
+.cover-img {
+	transition: filter 0.45s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+	object-fit: cover;
+}
+
+// MV 不裁成正方形：保持 16:9 完整画面，上下用模糊封面补满（图四）
 .cover-video {
-	background: #000;
+	position: absolute;
+	inset: 0;
+	background: transparent;
+	object-fit: contain;
+	z-index: 1;
+}
+
+.stage-cover.is-mv .cover-img {
+	transform: scale(1.12);
+	filter: blur(1.4rem) brightness(0.48) saturate(1.2);
+}
+
+.stage-cover.is-mv .cover-gloss {
+	display: none;
 }
 
 .cover-fallback {
@@ -277,16 +283,17 @@ watch(() => props.mvOn, async (on) => {
 	}
 }
 
-// 影音模式下的两个小胶囊：回到封面 / 放大
-.cover-chip,
-.cover-expand {
+// 影音模式下的小胶囊：回到封面
+.cover-chip {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 0.25em;
 	position: absolute;
 	inset-block-end: 0.7rem;
+	inset-inline-start: 0.7rem;
 	height: 1.95rem;
+	padding-inline: 0.55rem 0.7rem;
 	border: 1px solid rgb(255 255 255 / 22%);
 	border-radius: 1rem;
 	box-shadow: 0 0.4rem 1rem rgb(2 4 10 / 45%);
@@ -297,6 +304,10 @@ watch(() => props.mvOn, async (on) => {
 	color: rgb(255 255 255 / 88%);
 	transition: background-color 0.2s, transform 0.2s, border-color 0.2s;
 	z-index: 3;
+
+	.iconify {
+		font-size: 0.9rem;
+	}
 
 	&:hover {
 		border-color: rgb(168 192 255 / 55%);
@@ -312,21 +323,6 @@ watch(() => props.mvOn, async (on) => {
 		outline: 2px solid var(--stage-accent, #A8C0FF);
 		outline-offset: 2px;
 	}
-}
-
-.cover-chip {
-	inset-inline-start: 0.7rem;
-	padding-inline: 0.55rem 0.7rem;
-
-	.iconify {
-		font-size: 0.9rem;
-	}
-}
-
-.cover-expand {
-	inset-inline-end: 0.7rem;
-	width: 1.95rem;
-	font-size: 0.95rem;
 }
 
 .cover-loading {
@@ -419,7 +415,7 @@ watch(() => props.mvOn, async (on) => {
 		transition: none;
 	}
 
-	.stage-cover.playing .cover-frame {
+	.stage-cover.playing:not(.is-mv) .cover-frame {
 		transform: none;
 	}
 

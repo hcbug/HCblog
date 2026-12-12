@@ -167,10 +167,15 @@ function extractBaseText(node: Node): string {
 function readContent(el: Element): RawContent {
 	const content: RawContent = { words: [], text: '' }
 	let plain = ''
+	/** 音节之间如果隔着空白（英文），要补回词间空格，否则 Timewon't… 会粘成一串 */
+	let pendingSpace = false
 
 	for (const node of Array.from(el.childNodes)) {
 		if (node.nodeType === 3) {
-			plain += node.textContent ?? ''
+			const raw = node.textContent ?? ''
+			plain += raw
+			if (/\s/.test(raw) && content.words.length)
+				pendingSpace = true
 			continue
 		}
 		if (node.nodeType !== 1)
@@ -200,8 +205,18 @@ function readContent(el: Element): RawContent {
 			plain += text
 			continue
 		}
-		if (text)
+		if (text) {
+			// 英文逐词音节：只在前后都是拉丁字符时补空格，中文行内不会多出空格
+			if (pendingSpace) {
+				const last = content.words[content.words.length - 1]
+				const latin = /[A-Z0-9'’,.!?)]$/i
+				const next = /^[A-Z0-9'’(]/i
+				if (last && latin.test(last.text) && next.test(text))
+					last.text += ' '
+			}
+			pendingSpace = false
 			content.words.push({ text, start, end: Math.max(start, end) })
+		}
 	}
 	content.text = plain.replace(/\s+/g, ' ').trim()
 	return content

@@ -33,6 +33,8 @@ export interface LrcLine {
 	trans?: string
 	/** 罗马音/音译行（网易云 romalrc 或 TTML x-roman） */
 	roma?: string
+	/** 自动生成的注音（普通话拼音等，由播放器按需补全） */
+	pron?: string
 	/** 声部（TTML 多声部解析结果） */
 	singer?: SingerInfo
 	/** 背景人声（跟随所属主唱行的小字行） */

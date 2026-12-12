@@ -48,7 +48,7 @@ const emit = defineEmits<{
 }>()
 
 const music = useMusicStore()
-const { countdown, currentSec, duration, introGuide, outroComment } = storeToRefs(music)
+const { countdown, currentSec, duration, introGuide, outroComment, settings } = storeToRefs(music)
 
 const rootEl = useTemplateRef<HTMLDivElement>('root')
 const trackEl = useTemplateRef<HTMLDivElement>('track')
@@ -63,6 +63,61 @@ const activeEffect = computed(() => props.effects[props.activeIndex])
 const spotActive = computed(() => props.effectsEnabled && activeEffect.value?.kind === 'spot')
 const isDark = computed(() => colorMode.value === 'dark')
 const hdrActive = computed(() => props.hdr && hdrSupported.value)
+/** 注音开关：关掉后整行罗马音/拼音都不显示 */
+const phoneticOn = computed(() => settings.value.phonetic)
+const serifOn = computed(() => settings.value.serif)
+
+/** 合唱：主唱行被唱到时，跟随它的背景人声行一起亮起来（像一段叠唱） */
+const coActive = computed(() => {
+	const result = new Set<number>()
+	const index = props.activeIndex
+	const line = props.lines[index]
+	if (!line || !props.effectsEnabled)
+		return result
+	const ownerTime = line.bgOwnerTime ?? line.time
+	props.lines.forEach((item, i) => {
+		if (i === index)
+			return
+		// 同步重叠的合唱行（TTML 里 group/多 agent 会有相同起点的多行）
+		if (Math.abs(item.time - line.time) < 0.08)
+			result.add(i)
+		else if (item.background && (item.bgOwnerTime === ownerTime || item.bgOwnerTime === line.time))
+			result.add(i)
+		else if (line.singer?.isGroup && item.singer?.isGroup && Math.abs(item.time - line.time) < 0.5)
+			result.add(i)
+	})
+	return result
+})
+
+/** 合唱时只给「不同声部」的从行加名字，避免同一歌手重复出现 */
+function showChip(index: number, line: LrcLine): boolean {
+	if (!line.singer?.name)
+		return false
+	if (index === props.activeIndex)
+		return true
+	if (!coActive.value.has(index))
+		return false
+	return line.singer.name !== props.lines[props.activeIndex]?.singer?.name
+}
+
+/** 注音行：优先显示自动生成的拼音，其次 TTML / 网易云的罗马音 */
+function pronounceOf(line: LrcLine): string {
+	return line.pron ?? line.roma ?? ''
+}
+
+/** 注音也做和歌词同步的卡拉OK渐变（按当前行进度扫过整行注音） */
+function karaokePercent(index: number): string {
+	if (index !== props.activeIndex)
+		return '0%'
+	const line = props.lines[index]
+	if (!line || !line.words.length)
+		return '0%'
+	const first = line.words[0]!.start
+	const last = line.words[line.words.length - 1]!
+	const end = Math.max(first + 0.2, last.start + last.dur)
+	const ratio = (currentSec.value - first) / (end - first)
+	return `${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%`
+}
 
 const hdrStyle = computed(() => {
 	if (!hdrActive.value)
@@ -236,6 +291,12 @@ watch(() => props.lines, () => {
 	retargetAfterLines()
 }, { flush: 'post' })
 
+// 翻译 / 注音 / 字体开关会改变每行高度：立刻重新锁定当前句，别让正在唱的那行跑位
+watch(
+	[() => props.translate, () => props.effectsEnabled, () => settings.value.phonetic, () => settings.value.serif],
+	() => nextTick(() => follow(true)),
+)
+
 function retargetAfterLines() {
 	if (props.lines.length)
 		nextTick(() => follow(true))
@@ -249,6 +310,7 @@ function onLineClick(time: number) {
 }
 
 let resizeObserver: ResizeObserver | undefined
+let trackResizeObserver: ResizeObserver | undefined
 
 onMounted(() => {
 	hdrSupported.value = isHdrDisplay()
@@ -256,6 +318,13 @@ onMounted(() => {
 	resizeObserver = new ResizeObserver(() => follow(true))
 	if (rootEl.value)
 		resizeObserver.observe(rootEl.value)
+	// 翻译 / 注音 / 字体开关会改变歌词总高度，重新把当前句锁回锚点
+	trackResizeObserver = new ResizeObserver(() => {
+		if (performance.now() >= manualUntil)
+			follow(true)
+	})
+	if (trackEl.value)
+		trackResizeObserver.observe(trackEl.value)
 	if (typeof window !== 'undefined' && 'fonts' in document)
 		document.fonts.ready.then(() => follow(true)).catch(() => {})
 	useEventListener(rootEl.value, 'wheel', releaseFollow, { passive: true })
@@ -266,6 +335,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
 	resizeObserver?.disconnect()
+	trackResizeObserver?.disconnect()
 	clearTimeout(manualTimer)
 	if (frame)
 		cancelAnimationFrame(frame)
@@ -282,6 +352,7 @@ onBeforeUnmount(() => {
 		'has-spot': spotActive,
 		'is-compact': compact,
 		'is-free-scroll': freeScroll,
+		'is-serif': serifOn,
 	}"
 	:style="{ ...hdrStyle, '--anchor': `${anchor * 100}%` }"
 	role="group"
@@ -299,6 +370,7 @@ onBeforeUnmount(() => {
 					'active': index === activeIndex,
 					'past': index < activeIndex,
 					'is-bg': line.background,
+					'co-active': coActive.has(index),
 				},
 			]"
 			:style="line.singer ? { '--singer-color': line.singer.color } : undefined"
@@ -306,9 +378,9 @@ onBeforeUnmount(() => {
 			:title="`跳转到 ${formatMusicTime(line.time)}`"
 			@click="onLineClick(line.time)"
 		>
-			<span v-if="line.singer?.name && index === activeIndex" class="singer-chip">
+			<span v-if="showChip(index, line)" class="singer-chip">
 				<i aria-hidden="true" />
-				{{ line.singer.name }}
+				{{ line.singer!.name }}
 			</span>
 			<span class="lyric-anim">
 				<span class="lyric-text">
@@ -334,13 +406,18 @@ onBeforeUnmount(() => {
 						>{{ word.text }}</span>
 					</template>
 					<template v-else>{{ line.text }}</template>
-					<BlogMusicCountdownDots
-						v-if="inlineDots && index === activeIndex"
-						class="lyric-countdown"
-					/>
 				</span>
-				<span v-if="line.roma" class="lyric-roma">{{ line.roma }}</span>
+				<span
+					v-if="phoneticOn && pronounceOf(line)"
+					class="lyric-roma"
+					:class="{ 'is-karaoke': index === activeIndex }"
+					:style="index === activeIndex ? { '--karaoke': karaokePercent(index) } : undefined"
+				>{{ pronounceOf(line) }}</span>
 				<span v-if="translate && line.trans" class="lyric-trans">{{ line.trans }}</span>
+				<BlogMusicCountdownDots
+					v-if="inlineDots && index === activeIndex"
+					class="lyric-countdown"
+				/>
 			</span>
 		</p>
 	</div>
@@ -381,6 +458,12 @@ onBeforeUnmount(() => {
 	padding-block: 10rem;
 }
 
+// 有笔锋的衬线歌词（中文字体优先 Noto Serif SC）
+.music-lyrics.is-serif {
+	font-family: var(--font-serif, "Noto Serif SC", "Songti SC", serif);
+	letter-spacing: 0.015em;
+}
+
 .lyric-line {
 	--line-scale: 1;
 	--line-opacity: 0.34;
@@ -388,8 +471,8 @@ onBeforeUnmount(() => {
 
 	position: relative;
 	opacity: var(--line-opacity);
-	margin: 0.2em 0;
-	padding: 0.3em 0.6em 0.3em 1em;
+	margin: 0.36em 0;
+	padding: 0.34em 0.6em 0.34em 1em;
 	border-radius: 0.7em;
 	font-size: 1.06em;
 	line-height: 1.55;
@@ -421,7 +504,8 @@ onBeforeUnmount(() => {
 	}
 
 	&:hover {
-		opacity: 0.85;
+		opacity: 0.92;
+		filter: none;
 	}
 
 	// 对唱右对齐：竖条翻到行尾，文本右对齐
@@ -464,7 +548,7 @@ onBeforeUnmount(() => {
 		align-items: center;
 		gap: 0.35em;
 		position: absolute;
-		inset-block-start: -1.4em;
+		inset-block-start: -2.1em;
 		inset-inline-start: 0.9em;
 		padding: 0.14em 0.6em;
 		border: 1px solid var(--c-border);
@@ -518,6 +602,14 @@ onBeforeUnmount(() => {
 		--line-bar-opacity: 0.1;
 	}
 
+	// 合唱：主唱行唱到时，跟随它的背景人声一起亮起来，形成叠唱
+	&.co-active {
+		--line-opacity: 0.88;
+
+		font-weight: 500;
+		filter: none;
+	}
+
 	.lyric-anim {
 		display: inline-block;
 		position: relative;
@@ -532,23 +624,27 @@ onBeforeUnmount(() => {
 	.lyric-word {
 		display: inline-block;
 		position: relative;
-		transition: color 0.24s ease;
+		white-space: pre;
+		transition: color 0.24s ease, translate 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+		translate: 0 0;
 
 		&.sung {
 			color: var(--c-primary);
 		}
 
+		// 唱到的字微微抬高：卡拉OK 的“亮起 + 顶一下”
 		&.current {
 			/* stylelint-disable-next-line property-no-vendor-prefix */
 			-webkit-background-clip: text;
 			background-clip: text;
 			background-image:
-				linear-gradient(var(--c-primary), var(--c-primary)),
+				linear-gradient(100deg, #FFF 0%, #E8F1FF 34%, var(--c-primary) 82%),
 				linear-gradient(var(--word-base), var(--word-base));
 			background-repeat: no-repeat;
 			background-size: 0% 100%, 100% 100%;
 			color: transparent;
 			animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
+			translate: 0 -0.075em;
 			-webkit-text-fill-color: transparent;
 		}
 	}
@@ -556,13 +652,28 @@ onBeforeUnmount(() => {
 	.lyric-roma {
 		display: block;
 		opacity: 0.72;
-		margin-top: 0.06em;
+		margin-top: 0.08em;
 		font-family: var(--font-monospace, ui-monospace, monospace);
 		font-size: 0.6em;
 		letter-spacing: 0.08em;
 		line-height: 1.45;
+		text-align: inherit;
 		color: var(--c-text-3);
 		transition: color 0.3s, opacity 0.3s;
+	}
+
+	// 注音与歌词共用同一套卡拉OK渐变：进度按当前行扫过整行注音
+	&.active .lyric-roma.is-karaoke {
+		--karaoke: 0%;
+
+		opacity: 0.95;
+
+		/* stylelint-disable-next-line property-no-vendor-prefix */
+		-webkit-background-clip: text;
+		background-clip: text;
+		background-image: linear-gradient(90deg, var(--c-primary) var(--karaoke), var(--c-text-3) var(--karaoke));
+		color: transparent;
+		-webkit-text-fill-color: transparent;
 	}
 
 	&.active .lyric-roma {
@@ -578,12 +689,22 @@ onBeforeUnmount(() => {
 		transition: color 0.3s;
 	}
 
-	// 行内三点倒计时：苹果歌词式，跟在正在唱的那行后面
+	// 间奏三点：另起一行，跟在当前句下方，不挤进歌词文字里
 	.lyric-countdown {
-		margin-inline-start: 0.6em;
-		font-size: 0.46em;
-		vertical-align: 0.25em;
+		display: flex;
+		min-height: 1em;
+		margin-top: 0.34em;
+		padding-inline-start: 0.1em;
+		font-size: 0.62em;
 		color: var(--c-primary);
+	}
+
+	&.align-right .lyric-countdown {
+		justify-content: flex-end;
+	}
+
+	&.align-center .lyric-countdown {
+		justify-content: center;
 	}
 }
 
@@ -991,7 +1112,7 @@ onBeforeUnmount(() => {
 
 .lyric-intro-dots {
 	position: absolute;
-	inset-block-start: calc(var(--anchor, 44%) + 0.4em);
+	inset-block-start: calc(var(--anchor, 44%) - 1.4em);
 	inset-inline-start: 1.3em;
 	font-size: 1.2em;
 	color: var(--c-primary);

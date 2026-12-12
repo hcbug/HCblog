@@ -14,6 +14,23 @@ const emit = defineEmits<{
 const store = useMusicStore()
 const { songs, currentIdx, playing, status } = storeToRefs(store)
 
+/** 搜索：歌名 / 别名 / 歌手 / 歌曲 id / 序号 */
+const query = ref('')
+const filteredSongs = computed(() => {
+	const keyword = query.value.trim().toLowerCase()
+	const rows = songs.value.map((song, index) => ({ song, index }))
+	if (!keyword)
+		return rows
+	return rows.filter(({ song, index }) =>
+		song.name.toLowerCase().includes(keyword)
+		|| (song.alias ?? '').toLowerCase().includes(keyword)
+		|| (song.album ?? '').toLowerCase().includes(keyword)
+		|| song.artist.toLowerCase().includes(keyword)
+		|| song.id.includes(keyword)
+		|| String(index + 1) === keyword,
+	)
+})
+
 const closeBtn = useTemplateRef<HTMLButtonElement>('closeBtn')
 let lastFocused: HTMLElement | null = null
 
@@ -24,6 +41,7 @@ watch(() => props.open, async (open) => {
 		closeBtn.value?.focus()
 	}
 	else {
+		query.value = ''
 		if (lastFocused?.isConnected)
 			lastFocused.focus()
 		lastFocused = null
@@ -55,6 +73,7 @@ function pick(index: number) {
 		<header class="playlist-head">
 			<p class="head-brand" aria-hidden="true">
 				<Icon name="tabler:playlist" />
+				<span class="head-title">播放列表</span>
 				<span v-if="songs.length" class="head-count">{{ songs.length }}</span>
 			</p>
 			<button ref="closeBtn" type="button" class="head-close" title="关闭播放列表" aria-label="关闭播放列表" @click="emit('close')">
@@ -62,30 +81,45 @@ function pick(index: number) {
 			</button>
 		</header>
 
+		<label v-if="songs.length" class="playlist-search">
+			<Icon name="tabler:search" aria-hidden="true" />
+			<input
+				v-model="query"
+				type="search"
+				placeholder="搜索歌名、译名、歌手、专辑或 id"
+				aria-label="搜索歌曲"
+				@keydown.escape.stop="query = ''"
+			>
+		</label>
+
 		<div v-if="songs.length" class="playlist-body scrollbar-hidden">
 			<button
-				v-for="(song, index) in songs"
-				:key="song.id"
+				v-for="row in filteredSongs"
+				:key="row.song.id"
 				type="button"
 				class="song-item"
-				:class="{ current: index === currentIdx }"
-				:aria-current="index === currentIdx ? 'true' : undefined"
-				@click="pick(index)"
+				:class="{ current: row.index === currentIdx }"
+				:aria-current="row.index === currentIdx ? 'true' : undefined"
+				@click="pick(row.index)"
 			>
 				<span class="song-index" aria-hidden="true">
-					<span v-if="index === currentIdx && playing" class="song-eq"><i /><i /><i /></span>
-					<span v-else>{{ index + 1 }}</span>
+					<span v-if="row.index === currentIdx && playing" class="song-eq"><i /><i /><i /></span>
+					<span v-else>{{ row.index + 1 }}</span>
 				</span>
 				<span class="song-cover" aria-hidden="true">
-					<img v-if="song.pic" :src="song.pic" alt="" loading="lazy" referrerpolicy="no-referrer">
+					<img v-if="row.song.pic" :src="row.song.pic" alt="" loading="lazy" referrerpolicy="no-referrer">
 					<Icon v-else name="tabler:music" />
 				</span>
 				<span class="song-meta">
-					<span class="song-name">{{ song.name }}</span>
-					<span class="song-artist">{{ song.artist }}</span>
+					<span class="song-name">{{ row.song.name }}</span>
+					<span class="song-artist">{{ row.song.artist }}</span>
 				</span>
-				<Icon v-if="index === currentIdx" class="song-mark" name="tabler:disc" />
+				<Icon v-if="row.index === currentIdx" class="song-mark" name="tabler:disc" />
 			</button>
+
+			<p v-if="!filteredSongs.length" class="search-empty">
+				没有匹配的歌曲
+			</p>
 		</div>
 
 		<div v-else-if="status === 'loading'" class="playlist-empty">
@@ -117,12 +151,11 @@ function pick(index: number) {
 	position: fixed;
 	inset-block: 0;
 	inset-inline-end: 0;
-	width: min(23rem, 92vw);
+	width: min(24rem, 92vw);
 	max-height: 100%;
 	border-inline-start: 1px solid rgb(255 255 255 / 10%);
 	box-shadow: -1.5rem 0 3.5rem rgb(2 4 10 / 48%);
-	background: rgb(20 22 30 / 96%);
-	backdrop-filter: blur(1.5rem) saturate(1.15);
+	background: rgb(17 19 27 / 98%);
 	z-index: 41;
 }
 
@@ -142,7 +175,9 @@ function pick(index: number) {
 	display: flex;
 	align-items: center;
 	gap: 0.4rem;
-	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
+	font-size: 0.88rem;
+	font-weight: 600;
+	color: var(--stage-ink, #F7F8FF);
 
 	.iconify {
 		font-size: 1.2rem;
@@ -157,6 +192,52 @@ function pick(index: number) {
 	font-size: 0.68rem;
 	font-weight: 500;
 	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+}
+
+.playlist-search {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 0.45rem;
+	margin: 0 0.9rem 0.45rem;
+	padding: 0.42rem 0.7rem;
+	border: 1px solid rgb(255 255 255 / 9%);
+	border-radius: 0.7rem;
+	background: rgb(255 255 255 / 6%);
+	color: var(--stage-ink-3);
+
+	.iconify {
+		flex-shrink: 0;
+		font-size: 0.95rem;
+	}
+
+	input {
+		width: 100%;
+		border: 0;
+		outline: none;
+		background: transparent;
+		font-size: 0.8rem;
+		color: var(--stage-ink, #F7F8FF);
+
+		&::placeholder {
+			color: var(--stage-ink-3, rgb(205 210 238 / 46%));
+		}
+
+		&::-webkit-search-cancel-button {
+			display: none;
+		}
+	}
+
+	&:focus-within {
+		border-color: rgb(168 192 255 / 48%);
+	}
+}
+
+.search-empty {
+	padding: 1.6rem 0;
+	font-size: 0.78rem;
+	text-align: center;
+	color: var(--stage-ink-3);
 }
 
 .head-close {
@@ -198,10 +279,10 @@ function pick(index: number) {
 	border-radius: 0.8rem;
 	text-align: start;
 	color: var(--stage-ink-2, rgb(233 236 255 / 74%));
-	transition: background-color 0.18s, color 0.18s;
+	transition: color 0.1s;
 
 	&:hover {
-		background: rgb(255 255 255 / 7%);
+		background: rgb(255 255 255 / 8%);
 		color: var(--stage-ink, #F7F8FF);
 	}
 
