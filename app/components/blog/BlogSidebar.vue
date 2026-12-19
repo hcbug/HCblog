@@ -5,7 +5,19 @@ const appConfig = useAppConfig()
 const layoutStore = useLayoutStore()
 const searchStore = useSearchStore()
 const route = useRoute()
+const router = useRouter()
 const { sidebarCollapsed, collapseReady } = storeToRefs(layoutStore)
+
+/** 「文章」子菜单第一项：随便打开一篇公开文章 */
+const { data: randomPool } = await useAsyncData('posts:random-pool', () => getArticleIndexOptions(), { default: () => [] })
+function openRandom() {
+	const rows = randomPool.value.filter(item => !item.locked)
+	if (!rows.length)
+		return
+	const pick = rows[Math.floor(Math.random() * rows.length)]
+	if (pick)
+		router.push(pick.path)
+}
 
 const { text } = useTextSelection()
 const debouncedSelection = refDebounced(text)
@@ -118,6 +130,12 @@ watch(() => route.path, () => {
 							:class="{ 'is-open': isExpanded(item) }"
 						>
 							<menu class="nav-submenu-inner">
+								<li v-if="item.children?.length">
+									<button type="button" class="sidebar-nav-item nav-subitem nav-random" @click="openRandom">
+										<Icon name="tabler:dice" />
+										<span class="nav-text">随便看看</span>
+									</button>
+								</li>
 								<li v-for="(child, childIndex) in item.children" :key="childIndex">
 									<UtilLink :to="child.url" class="sidebar-nav-item nav-subitem">
 										<Icon :name="child.icon" />
@@ -341,6 +359,17 @@ watch(() => route.path, () => {
 	> .external-tip {
 		opacity: 0.5;
 		font-size: 1em;
+	}
+
+	// 「随便看看」是按钮，清掉原生按钮样式，和二级链接长得一样
+	&.nav-random {
+		width: 100%;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		text-align: start;
+		color: inherit;
+		cursor: pointer;
 	}
 
 	// 带二级菜单的一级行：链接与展开箭头共占一行，整行共用 hover/active 底色

@@ -9,15 +9,22 @@ const appConfig = useAppConfig()
 
 <template>
 <UtilLink class="blog-header">
-	<div v-if="appConfig.header.emojiTail" class="emoji-tail">
-		<span
-			v-for="(emoji, emojiIndex) in appConfig.header.emojiTail"
-			:key="emojiIndex"
-			class="split-char"
-			:style="getFixedDelay(emojiIndex * .6 - 3)"
-			v-text="emoji"
+	<!-- 侧栏抬头背景：心电图 + 沿线行走的爱心（固定 viewBox + meet，不会随容器比例变形） -->
+	<svg class="ecg-tail" viewBox="0 0 320 96" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+		<path
+			class="ecg-line"
+			pathLength="100"
+			d="M0 56 H92 L104 56 L114 42 L126 80 L139 24 L153 66 L164 50 L176 56 H320"
 		/>
-	</div>
+		<g class="ecg-heart">
+			<path d="M0 4.4 C-3.2 0 -8.4 -1.6 -8.4 -5.8 C-8.4 -9.4 -4.6 -10.6 -2.4 -9.2 C-1.2 -8.4 0 -7.2 0 -7.2 C0 -7.2 1.2 -8.4 2.4 -9.2 C4.6 -10.6 8.4 -9.4 8.4 -5.8 C8.4 -1.6 3.2 0 0 4.4 Z" />
+			<animateMotion
+				dur="4.6s"
+				repeatCount="indefinite"
+				path="M0 56 H92 L104 56 L114 42 L126 80 L139 24 L153 66 L164 50 L176 56 H320"
+			/>
+		</g>
+	</svg>
 
 	<NuxtImg
 		:src="appConfig.header.logo"
@@ -101,46 +108,52 @@ const appConfig = useAppConfig()
 	to { font-variation-settings: "BEVL" 1; }
 }
 
-.emoji-tail {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-	align-content: center;
-	justify-items: center;
+.ecg-tail {
 	position: absolute;
-	opacity: 0.2;
+	opacity: 0.34;
 	inset: 0;
-	font-size: 4rem;
+	width: 100%;
+	height: 100%;
+	mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent);
+	color: var(--c-primary);
 	transition: opacity 1s;
-	filter: blur(2px);
 	pointer-events: none;
-	z-index: -2;
+	z-index: 0;
+}
 
-	> .split-char {
-		animation: 5s infinite alternate emoji-floating;
-		animation-delay: var(--delay);
-		animation-play-state: paused;
+.ecg-line {
+	fill: none;
+	stroke: currentcolor;
+	stroke-width: 2.2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	stroke-dasharray: 30 10;
+	vector-effect: non-scaling-stroke;
+	animation: ecg-dash 3.6s linear infinite;
+}
+
+.ecg-heart {
+	fill: currentcolor;
+	filter: drop-shadow(0 0 4px currentcolor);
+}
+
+.blog-header:hover .ecg-tail {
+	opacity: 0.62;
+}
+
+@keyframes ecg-dash {
+	to {
+		stroke-dashoffset: -80;
 	}
 }
 
-.blog-header:hover {
-	.emoji-tail {
-		opacity: 0.5;
+@media (prefers-reduced-motion: reduce) {
+	.ecg-line {
+		animation: none;
 	}
 
-	.split-char {
-		animation-play-state: running;
-	}
-}
-
-@keyframes emoji-floating {
-	50% {
-		transform: translate(-12px, -4px) scale(1.2);
-		filter: blur(4px);
-	}
-
-	100% {
-		transform: translate(-4px, -12px) scale(0.9);
-		filter: blur(1px);
+	.ecg-heart {
+		display: none;
 	}
 }
 </style>
