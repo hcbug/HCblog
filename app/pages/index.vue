@@ -49,7 +49,6 @@ const { data: previewCount } = useAsyncData(
 <UtilHydrateSafe>
 	<PostSlide v-if="listRecommended.length && page === 1 && !category" :list="listRecommended" />
 
-	<BlogDiscovery v-if="page === 1 && !category" :articles="listRaw" />
 	<div class="post-list">
 		<PostOrderToggle
 			v-model:is-ascending="isAscending"
