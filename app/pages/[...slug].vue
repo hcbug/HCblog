@@ -77,6 +77,7 @@ function onUnlocked(full: ContentCollectionItem) {
 	<PostLock v-if="isLocked" :path="post.path" @unlocked="onUnlocked" />
 
 	<template v-else>
+		<PostReaderTools :key="post.path" :path="post.path" :title="post.title" />
 		<PostExcerpt v-if="excerpt" :excerpt />
 		<!-- 使用 float-in 动画会导致搜索跳转不准确 -->
 		<ContentRenderer
@@ -87,6 +88,7 @@ function onUnlocked(full: ContentCollectionItem) {
 		/>
 
 		<PostFooter v-bind="post" />
+		<PostRelated :path="post.path" :tags="post.tags" :categories="post.categories" />
 		<PostSurround />
 	</template>
 

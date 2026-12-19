@@ -98,6 +98,52 @@ export const useMusicStore = defineStore('music', () => {
 	const appConfig = useAppConfig()
 	const config = appConfig.music
 
+	const favorites = ref<Song[]>([])
+	const recentSongs = ref<Song[]>([])
+	function persistLibrary() {
+		try {
+			localStorage.setItem('music-player.library', JSON.stringify({ favorites: favorites.value, recent: recentSongs.value }))
+		}
+		catch {}
+	}
+	function toggleFavorite(song: Song) {
+		favorites.value = favorites.value.some(x => x.id === song.id) ? favorites.value.filter(x => x.id !== song.id) : [song, ...favorites.value].slice(0, 300)
+		persistLibrary()
+	}
+	function clearRecentSongs() {
+		recentSongs.value = []
+		persistLibrary()
+	}
+	function rememberSong(song: Song) {
+		recentSongs.value = [song, ...recentSongs.value.filter(x => x.id !== song.id)].slice(0, 50)
+		persistLibrary()
+	}
+	function restoreLibrary() {
+		try {
+			const data = JSON.parse(localStorage.getItem('music-player.library') || '{}')
+			const valid = (x: Song) => x && typeof x.id === 'string' && typeof x.name === 'string' && typeof x.artist === 'string'
+			if (Array.isArray(data.favorites))
+				favorites.value = data.favorites.filter(valid).slice(0, 300)
+			if (Array.isArray(data.recent))
+				recentSongs.value = data.recent.filter(valid).slice(0, 50)
+		}
+		catch {}
+	}
+	const sleepDeadline = ref(0)
+	let sleepTimer: ReturnType<typeof setTimeout> | undefined
+	function setSleepTimer(minutes: number) {
+		if (sleepTimer)
+			clearTimeout(sleepTimer)
+		sleepDeadline.value = 0
+		if (!Number.isFinite(minutes) || minutes <= 0)
+			return
+		const delay = Math.min(minutes, 180) * 60000
+		sleepDeadline.value = Date.now() + delay
+		sleepTimer = setTimeout(() => {
+			pause()
+			sleepDeadline.value = 0
+		}, delay)
+	}
 	const status = ref<PlayerStatus>('idle')
 	const songs = ref<Song[]>([])
 	const currentIdx = ref(-1)
@@ -203,10 +249,16 @@ export const useMusicStore = defineStore('music', () => {
 		el.addEventListener('ended', handleEnded)
 		el.addEventListener('error', handleAudioError)
 		el.addEventListener('play', () => {
+			if ('mediaSession' in navigator)
+				navigator.mediaSession.playbackState = 'playing'
 			playing.value = true
+			if (currentSong.value)
+				rememberSong(currentSong.value)
 			startFrame()
 		})
 		el.addEventListener('pause', () => {
+			if ('mediaSession' in navigator)
+				navigator.mediaSession.playbackState = 'paused'
 			playing.value = false
 			stopFrame()
 		})
@@ -224,6 +276,12 @@ export const useMusicStore = defineStore('music', () => {
 			progress.value = el.duration > 0 ? Math.min(1, el.currentTime / el.duration) : 0
 		}
 		syncLyric(el.currentTime)
+		if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && Number.isFinite(el.duration) && el.duration > 0) {
+			try {
+				navigator.mediaSession.setPositionState({ duration: el.duration, playbackRate: el.playbackRate, position: Math.max(0, Math.min(el.currentTime, el.duration)) })
+			}
+			catch {}
+		}
 	}
 
 	function handleLoadedMetadata() {
@@ -844,6 +902,8 @@ export const useMusicStore = defineStore('music', () => {
 	// ---------- 播放控制 ----------
 
 	function selectSong(song: Song, autoplay = true, startAt = 0) {
+		if (autoplay)
+			rememberSong(song)
 		const el = ensureAudio()
 		keepPlaying = autoplay
 		playing.value = false
@@ -972,6 +1032,12 @@ export const useMusicStore = defineStore('music', () => {
 		el.currentTime = Math.min(Math.max(0, seconds), Math.max(0, limit))
 		currentSec.value = el.currentTime
 		syncLyric(el.currentTime)
+		if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && Number.isFinite(el.duration) && el.duration > 0) {
+			try {
+				navigator.mediaSession.setPositionState({ duration: el.duration, playbackRate: el.playbackRate, position: Math.max(0, Math.min(el.currentTime, el.duration)) })
+			}
+			catch {}
+		}
 	}
 
 	function seekToRatio(ratio: number) {
@@ -1087,6 +1153,7 @@ export const useMusicStore = defineStore('music', () => {
 		if (initialized || typeof window === 'undefined')
 			return
 		initialized = true
+		restoreLibrary()
 		restoreStoredSettings()
 		ensureAudio()
 		window.addEventListener('pagehide', persistProgress)
@@ -1095,6 +1162,16 @@ export const useMusicStore = defineStore('music', () => {
 			navigator.mediaSession.setActionHandler('pause', pause)
 			navigator.mediaSession.setActionHandler('previoustrack', () => step(-1))
 			navigator.mediaSession.setActionHandler('nexttrack', stepNext)
+			for (const action of ['seekbackward', 'seekforward', 'seekto'] as const) {
+				try {
+					navigator.mediaSession.setActionHandler(action, (details) => {
+						if (action === 'seekto')
+							seekTo(details.seekTime ?? currentSec.value)
+						else seekTo(currentSec.value + (action === 'seekbackward' ? -1 : 1) * (details.seekOffset ?? 10))
+					})
+				}
+				catch {}
+			}
 		}
 		await loadPlaylist()
 		restoreProgress()
@@ -1106,6 +1183,7 @@ export const useMusicStore = defineStore('music', () => {
 	}
 
 	function dispose() {
+		setSleepTimer(0)
 		stopFrame()
 		persistProgress()
 		audio?.pause()
@@ -1117,6 +1195,12 @@ export const useMusicStore = defineStore('music', () => {
 
 	return {
 		// state
+		favorites,
+		recentSongs,
+		toggleFavorite,
+		clearRecentSongs,
+		sleepDeadline,
+		setSleepTimer,
 		status,
 		songs,
 		currentIdx,

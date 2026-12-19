@@ -244,10 +244,9 @@ export function attachSidecars(lines: LrcLine[], tlyric?: string, romalrc?: stri
 		let candidate: PlainLyricLine | undefined
 		for (let i = 0; i < pool.length; i++) {
 			const item = pool[i]!
-			if (Math.abs(item.time - time) <= 0.6) {
+			const distance = Math.abs(item.time - time)
+			if (distance <= 0.6 && (!candidate || distance < Math.abs(candidate.time - time)))
 				candidate = item
-				break
-			}
 			if (item.time > time + 0.6)
 				break
 		}

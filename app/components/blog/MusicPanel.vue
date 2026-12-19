@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
- * 播放器展开面板：模糊封面底 + 半透明卡片，歌词滚动 / 歌单视图二选一。
+ * 播放器展开面板：模糊封面底 + 半透明卡片，宽屏并排显示歌单和歌词，窄屏在两者间切换。
  * 歌词直接复用 <BlogMusicLyrics compact>，与沉浸式页面共用弹簧滚动、逐字填充与情绪特效；
  * 所有播放数据都来自 useMusicStore()，这里只负责展示与拖动进度条。
  */
-import { formatMusicTime } from '../../stores/music'
 import { isHdrDisplay } from '../../utils/hdr'
 
 defineProps<{
 	/** 更多控制浮层是否展开 */
 	moreOpen: boolean
+	dockRight: boolean
 	/** 中间区域是否显示歌单 */
 	playlistOpen: boolean
 }>()
@@ -21,6 +21,8 @@ const emit = defineEmits<{
 	togglePlaylist: []
 }>()
 
+const wide = useMediaQuery('(min-width: 46rem)')
+
 const router = useRouter()
 const musicStore = useMusicStore()
 const {
@@ -30,8 +32,6 @@ const {
 	lrcIndex,
 	wordIndex,
 	effects,
-	progress,
-	progressLabel,
 	settings,
 	emphasizedWords,
 	volume,
@@ -85,85 +85,6 @@ const emptyHint = computed(() => {
 /** 有歌有词时才交给滚动歌词引擎，否则展示空状态提示 */
 const showLyrics = computed(() => !!currentSong.value && lrcLines.value.length > 0)
 
-// ---------- 进度条 ----------
-
-const dragging = ref(false)
-const dragRatio = ref(0)
-
-const progressRatio = computed(() => {
-	const ratio = dragging.value ? dragRatio.value : progress.value
-	return Math.min(1, Math.max(0, ratio))
-})
-
-const progressPercent = computed(() => Math.round(progressRatio.value * 100))
-
-const timeNow = computed(() => {
-	if (dragging.value)
-		return formatMusicTime(dragRatio.value * musicStore.duration)
-	return progressLabel.value
-})
-
-const durationText = computed(() => formatMusicTime(musicStore.duration))
-
-const ariaValueText = computed(() => `${formatMusicTime(progressRatio.value * musicStore.duration)} / ${durationText.value}`)
-
-function ratioFromEvent(event: PointerEvent): number {
-	const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-	if (!rect.width)
-		return 0
-	return Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
-}
-
-function onProgressDown(event: PointerEvent) {
-	const el = event.currentTarget as HTMLElement
-	el.setPointerCapture(event.pointerId)
-	dragging.value = true
-	dragRatio.value = ratioFromEvent(event)
-}
-
-function onProgressMove(event: PointerEvent) {
-	if (!dragging.value)
-		return
-	dragRatio.value = ratioFromEvent(event)
-}
-
-/** 松手才真正 seek，避免拖动过程频繁打断播放 */
-function onProgressUp(event: PointerEvent) {
-	if (!dragging.value)
-		return
-	dragging.value = false
-	const el = event.currentTarget as HTMLElement
-	if (el.hasPointerCapture(event.pointerId))
-		el.releasePointerCapture(event.pointerId)
-	musicStore.seekToRatio(dragRatio.value)
-}
-
-function onProgressKey(event: KeyboardEvent) {
-	const offsets: Record<string, number> = {
-		ArrowLeft: -5,
-		ArrowDown: -5,
-		ArrowRight: 5,
-		ArrowUp: 5,
-		PageDown: -15,
-		PageUp: 15,
-	}
-	if (event.key === 'Home') {
-		event.preventDefault()
-		musicStore.seekTo(0)
-		return
-	}
-	if (event.key === 'End') {
-		event.preventDefault()
-		musicStore.seekTo(musicStore.duration - 0.5)
-		return
-	}
-	const offset = offsets[event.key]
-	if (offset === undefined)
-		return
-	event.preventDefault()
-	musicStore.seekTo(musicStore.currentSec + offset)
-}
-
 // ---------- 其它控制 ----------
 
 const modeTip = computed(() => ({
@@ -196,7 +117,7 @@ function openImmersive() {
 	const song = currentSong.value
 	if (!song)
 		return
-	void router.push(`/music?id=${song.id}&start=${musicStore.currentSec.toFixed(2)}`)
+	void router.push('/music')
 	emit('close')
 }
 
@@ -227,10 +148,12 @@ function toggleCapsuleLyric() {
 				<span class="now-artist" :title="artistText">
 					<BlogMusicMarquee :text="artistText" :speed="24" />
 				</span>
-				<BlogMusicCountdownDots />
 			</div>
 		</div>
 		<div class="panel-actions">
+			<button class="icon-btn" :class="{ active: !playlistOpen }" :aria-pressed="!playlistOpen" :title="playlistOpen ? '显示歌词' : wide ? '收起歌词' : '返回歌单'" aria-label="切换歌词与歌单" @click="emit('togglePlaylist')">
+				<Icon :name="!wide && !playlistOpen ? 'tabler:playlist' : 'tabler:music'" />
+			</button>
 			<button
 				class="icon-btn"
 				:class="{ active: settings.capsuleLyric }"
@@ -260,12 +183,63 @@ function toggleCapsuleLyric() {
 		</div>
 	</header>
 
-	<!-- 歌词滚动 / 歌单二选一 -->
-	<div class="panel-stage">
-		<Transition name="panel-view" mode="out-in">
-			<BlogMusicPlaylist v-if="playlistOpen" key="playlist" class="stage-playlist" />
+	<div v-if="moreOpen" class="more-layer">
+		<Transition name="popover" appear>
+			<BlogMusicMoreMenu @close="emit('closeMore')" />
+		</Transition>
+	</div>
+
+	<!-- 进度条 -->
+	<BlogMusicProgress class="compact" />
+
+	<!-- 播放控制 -->
+	<div class="panel-controls">
+		<button class="ctrl-btn" :aria-label="`播放模式：${modeTip}`" :title="modeTip" @click="musicStore.cycleMode()">
+			<Icon :name="modeIcon" />
+		</button>
+		<button class="ctrl-btn" aria-label="上一首" title="上一首" @click="musicStore.step(-1)">
+			<Icon name="tabler:player-skip-back-filled" />
+		</button>
+		<button class="ctrl-btn play-btn" :aria-label="playing ? '暂停' : '播放'" @click="musicStore.togglePlay()">
+			<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
+		</button>
+		<button class="ctrl-btn" aria-label="下一首" title="下一首" @click="musicStore.stepNext()">
+			<Icon name="tabler:player-skip-forward-filled" />
+		</button>
+		<div class="volume-group" :style="{ '--volume-p': volumePercent }">
+			<button
+				class="tool-btn"
+				:aria-label="muted ? '取消静音' : '静音'"
+				:title="muted ? '取消静音' : '静音'"
+				@click="musicStore.toggleMute()"
+			>
+				<Icon :name="volumeIcon" />
+			</button>
+			<input
+				:title="volumePercent" class="volume-slider"
+				type="range"
+				min="0"
+				max="1"
+				step="0.01"
+				:value="muted ? 0 : volume"
+				aria-label="音量"
+				@input="onVolumeInput"
+			>
+			<span class="volume-value">{{ volumePercent }}</span>
+		</div>
+	</div>
+
+	<BlogMusicPlaylist v-show="wide || playlistOpen" class="stage-playlist" />
+	<Transition name="panel-view">
+		<section v-if="!playlistOpen" class="panel-stage" :class="{ reverse: dockRight }" aria-label="歌曲歌词">
+			<header class="lyrics-heading">
+				<button type="button" title="收起歌词" @click="emit('togglePlaylist')">
+					<Icon name="tabler:music" /> 歌词
+				</button>
+				<span>{{ Math.max(0, lrcIndex + 1) }} / {{ lrcLines.length }}</span>
+			</header>
 			<BlogMusicLyrics
-				v-else-if="showLyrics"
+				v-if="showLyrics"
 				key="lyrics"
 				class="stage-lyrics"
 				compact
@@ -283,95 +257,8 @@ function toggleCapsuleLyric() {
 			<p v-else key="empty" class="lyric-empty">
 				{{ emptyHint }}
 			</p>
-		</Transition>
-	</div>
-
-	<!-- 更多控制浮层 -->
-	<div v-if="moreOpen" class="more-layer">
-		<Transition name="popover" appear>
-			<BlogMusicMoreMenu @close="emit('closeMore')" />
-		</Transition>
-	</div>
-
-	<!-- 进度条 -->
-	<div class="panel-progress">
-		<div
-			class="progress-slider"
-			:class="{ dragging }"
-			role="slider"
-			tabindex="0"
-			aria-label="播放进度，左右方向键微调"
-			aria-valuemin="0"
-			aria-valuemax="100"
-			:aria-valuenow="progressPercent"
-			:aria-valuetext="ariaValueText"
-			@pointerdown="onProgressDown"
-			@pointermove="onProgressMove"
-			@pointerup="onProgressUp"
-			@pointercancel="onProgressUp"
-			@keydown="onProgressKey"
-		>
-			<div class="progress-track">
-				<div class="progress-fill" :style="{ transform: `scaleX(${progressRatio})` }" />
-				<div class="progress-thumb" :style="{ insetInlineStart: `${progressPercent}%` }" />
-			</div>
-		</div>
-		<div class="time-row">
-			<span class="time">{{ timeNow }}</span>
-			<span class="time">{{ durationText }}</span>
-		</div>
-	</div>
-
-	<!-- 播放控制 -->
-	<div class="panel-controls">
-		<button class="ctrl-btn" :aria-label="`播放模式：${modeTip}`" :title="modeTip" @click="musicStore.cycleMode()">
-			<Icon :name="modeIcon" />
-		</button>
-		<button class="ctrl-btn" aria-label="上一首" title="上一首" @click="musicStore.step(-1)">
-			<Icon name="tabler:player-skip-back-filled" />
-		</button>
-		<button class="ctrl-btn play-btn" :aria-label="playing ? '暂停' : '播放'" @click="musicStore.togglePlay()">
-			<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
-		</button>
-		<button class="ctrl-btn" aria-label="下一首" title="下一首" @click="musicStore.stepNext()">
-			<Icon name="tabler:player-skip-forward-filled" />
-		</button>
-		<button
-			class="ctrl-btn"
-			:class="{ active: playlistOpen }"
-			:aria-pressed="playlistOpen"
-			:aria-label="playlistOpen ? '收起播放列表' : '展开播放列表'"
-			title="播放列表"
-			@click="emit('togglePlaylist')"
-		>
-			<Icon name="tabler:playlist" />
-		</button>
-	</div>
-
-	<!-- 底部：只剩音量，工具入口统一收进右上角 -->
-	<div class="panel-footer">
-		<div class="volume-group" :style="{ '--volume-p': volumePercent }">
-			<button
-				class="tool-btn"
-				:aria-label="muted ? '取消静音' : '静音'"
-				:title="muted ? '取消静音' : '静音'"
-				@click="musicStore.toggleMute()"
-			>
-				<Icon :name="volumeIcon" />
-			</button>
-			<input
-				class="volume-slider"
-				type="range"
-				min="0"
-				max="1"
-				step="0.01"
-				:value="muted ? 0 : volume"
-				aria-label="音量"
-				@input="onVolumeInput"
-			>
-			<span class="volume-value">{{ volumePercent }}</span>
-		</div>
-	</div>
+		</section>
+	</Transition>
 </section>
 </template>
 
@@ -382,7 +269,7 @@ function toggleCapsuleLyric() {
 	display: flex;
 	flex-direction: column;
 	position: absolute;
-	overflow: hidden;
+	overflow: visible;
 	inset-inline: var(--panel-inset-start, 0) var(--panel-inset-end, auto);
 	bottom: calc(100% + 0.75rem);
 	width: var(--panel-width);
@@ -405,6 +292,7 @@ function toggleCapsuleLyric() {
 	position: absolute;
 	overflow: hidden;
 	inset: 0;
+	border-radius: inherit;
 	pointer-events: none;
 	z-index: 0;
 }
@@ -542,7 +430,7 @@ function toggleCapsuleLyric() {
 	flex-direction: column;
 	position: relative;
 	min-height: 0;
-	padding: 0.1rem 0.75rem 0;
+	padding: 0.1rem 0.2rem 0;
 	z-index: 1;
 }
 
@@ -585,7 +473,7 @@ function toggleCapsuleLyric() {
 	position: absolute;
 	inset-inline-end: 0.65rem;
 	top: 3.55rem;
-	width: min(17.5rem, calc(100% - 1.3rem));
+	width: min(12rem, calc(100% - 1.3rem));
 	z-index: 5;
 }
 
@@ -599,86 +487,6 @@ function toggleCapsuleLyric() {
 	opacity: 0;
 	transform: translateY(-0.35rem) scale(0.97);
 	transform-origin: top right;
-}
-
-/* ---------- 进度条 ---------- */
-
-.panel-progress {
-	position: relative;
-	padding: 0.35rem 0.9rem 0.05rem;
-	z-index: 1;
-}
-
-.progress-slider {
-	display: flex;
-	align-items: center;
-	height: 1.1rem;
-	cursor: pointer;
-	touch-action: none;
-
-	&:focus-visible {
-		border-radius: 0.5rem;
-		outline: 2px solid var(--c-primary-soft);
-		outline-offset: 0.15rem;
-	}
-}
-
-.progress-track {
-	position: relative;
-	width: 100%;
-	height: 0.25rem;
-	border-radius: 1rem;
-	background-color: color-mix(in srgb, var(--c-text-3) 32%, transparent);
-	transition: height 0.15s;
-}
-
-.progress-fill {
-	position: absolute;
-	inset-block: 0;
-	inset-inline-start: 0;
-	width: 100%;
-	border-radius: inherit;
-	background: linear-gradient(90deg, var(--c-primary), var(--c-accent, var(--c-primary)));
-	transform-origin: 0 50%;
-	transition: transform 0.2s linear;
-	pointer-events: none;
-}
-
-.progress-thumb {
-	position: absolute;
-	inset-block: 50%;
-	width: 0.8rem;
-	height: 0.8rem;
-	border-radius: 50%;
-	box-shadow: var(--box-shadow-1);
-	background-color: var(--c-text-1);
-	transform: translate(-50%, -50%) scale(0);
-	transition: transform 0.15s;
-	pointer-events: none;
-}
-
-.progress-slider:hover,
-.progress-slider:focus-visible,
-.progress-slider.dragging {
-	.progress-track {
-		height: 0.35rem;
-	}
-
-	.progress-thumb {
-		transform: translate(-50%, -50%) scale(1);
-	}
-}
-
-.time-row {
-	display: flex;
-	justify-content: space-between;
-	padding-top: 0.15rem;
-
-	.time {
-		font-size: 0.72rem;
-		font-variant-numeric: tabular-nums;
-		color: var(--c-text-3);
-	}
 }
 
 /* ---------- 播放控制 ---------- */
@@ -739,14 +547,6 @@ function toggleCapsuleLyric() {
 }
 
 /* ---------- 底部音量 ---------- */
-
-.panel-footer {
-	display: flex;
-	align-items: center;
-	position: relative;
-	padding: 0 0.8rem 0.7rem;
-	z-index: 1;
-}
 
 .volume-group {
 	display: flex;
@@ -882,19 +682,11 @@ function toggleCapsuleLyric() {
 	}
 
 	.panel-stage {
-		padding-inline: 0.65rem;
-	}
-
-	.panel-progress {
-		padding-inline: 0.75rem;
+		padding-inline: 0.2rem;
 	}
 
 	.panel-controls {
 		padding-inline: 0.6rem;
-	}
-
-	.panel-footer {
-		padding-inline: 0.65rem;
 	}
 
 	.ctrl-btn {
@@ -911,7 +703,7 @@ function toggleCapsuleLyric() {
 	.more-layer {
 		inset-inline-end: 0.5rem;
 		top: 3.3rem;
-		width: min(17rem, calc(100% - 1rem));
+		width: min(12rem, calc(100% - 1rem));
 	}
 }
 
@@ -954,11 +746,85 @@ function toggleCapsuleLyric() {
 		transform: none;
 	}
 
-	.progress-fill,
-	.progress-thumb,
-	.progress-track,
 	.volume-slider {
 		transition: none;
+	}
+}
+
+.music-panel {
+	.panel-head {
+		gap: 0.35rem;
+		padding: 0.6rem 0.5rem 0.2rem;
+	}
+
+	.panel-actions {
+		gap: 0;
+	}
+
+	.icon-btn {
+		width: 1.65rem;
+		height: 1.85rem;
+	}
+
+	.panel-controls {
+		display: grid;
+		grid-template-columns: 1fr 1fr auto 1fr 2fr;
+		gap: 0.1rem;
+		padding: 0.25rem 0.55rem;
+	}
+
+	.volume-group {
+		gap: 0.15rem;
+	}
+
+	.volume-slider {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.volume-value {
+		display: none;
+	}
+
+	.stage-playlist {
+		position: relative;
+		height: auto;
+		padding: 0 0.35rem 0.5rem;
+	}
+
+	.panel-stage {
+		padding: 0.35rem;
+	}
+}
+
+.lyrics-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0.55rem;
+	font-size: 0.8rem;
+
+	button {
+		color: inherit;
+		cursor: pointer;
+	}
+}
+
+@media (min-width: 46rem) {
+	.music-panel .panel-stage {
+		position: absolute;
+		inset-block: -1px;
+		inset-inline-start: calc(100% + 0.55rem);
+		width: 100%;
+		border: 1px solid var(--c-border);
+		border-radius: var(--panel-radius);
+		box-shadow: var(--box-shadow-3);
+		background: var(--ld-bg-card);
+		backdrop-filter: blur(1.2rem);
+
+		&.reverse {
+			inset-inline: auto calc(100% + 0.55rem);
+		}
 	}
 }
 </style>

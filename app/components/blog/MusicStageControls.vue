@@ -5,7 +5,6 @@
  * 音频元信息没拿到（duration === 0）时，播放键换成警示图标，点一下就地重新载入当前歌曲。
  * 工具入口不在这里：由页面顶栏右侧的「工具」按钮打开。
  */
-import { formatMusicTime } from '~/stores/music'
 
 const props = withDefaults(defineProps<{
 	/** 自动播放被拦截：播放键脉冲提示 */
@@ -27,14 +26,23 @@ const emit = defineEmits<{
 }>()
 
 const store = useMusicStore()
-const { playing, currentSec, duration, mode, volume, muted, settings, chorusRange } = storeToRefs(store)
+const { playing, mode, volume, muted, settings } = storeToRefs(store)
 const toast = useToast()
 
-const trackEl = useTemplateRef<HTMLDivElement>('track')
+const moreOpen = ref(false)
+const tools = useTemplateRef<HTMLElement>('tools')
+const moreButton = useTemplateRef<HTMLButtonElement>('moreButton')
+onClickOutside(tools, () => {
+	moreOpen.value = false
+}, { ignore: [moreButton] })
+useEventListener('keydown', (event) => {
+	if (event.key === 'Escape' && moreOpen.value) {
+		moreOpen.value = false
+		moreButton.value?.focus()
+	}
+})
 
 const retrying = ref(false)
-const dragging = ref(false)
-const previewRatio = ref<number | null>(null)
 
 const MODE_META = {
 	list: { icon: 'tabler:repeat', label: '列表循环' },
@@ -44,21 +52,6 @@ const MODE_META = {
 
 const modeMeta = computed(() => MODE_META[mode.value] ?? MODE_META.list)
 const modeTitle = computed(() => `播放模式：${modeMeta.value.label}`)
-
-/** 进度条上标出网易云高潮（副歌）区间 */
-const chorusStyle = computed(() => {
-	const range = chorusRange.value
-	if (!range || duration.value <= 0)
-		return null
-	const start = Math.max(0, Math.min(1, range.start / duration.value))
-	const end = Math.max(start, Math.min(1, range.end / duration.value))
-	if (end - start < 0.01)
-		return null
-	return {
-		insetInlineStart: `${(start * 100).toFixed(2)}%`,
-		width: `${((end - start) * 100).toFixed(2)}%`,
-	}
-})
 
 function toggleSetting(key: 'translate' | 'phonetic' | 'serif' | 'effects' | 'hdr' | 'comments') {
 	store.setSetting(key, !store.settings[key])
@@ -81,21 +74,6 @@ const playIcon = computed(() => {
 		return 'tabler:alert-triangle'
 	return playing.value ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'
 })
-
-const ratio = computed(() => {
-	if (previewRatio.value !== null)
-		return previewRatio.value
-	if (!duration.value)
-		return 0
-	return Math.min(1, Math.max(0, currentSec.value / duration.value))
-})
-
-const previewSec = computed(() => previewRatio.value !== null
-	? previewRatio.value * (duration.value || 0)
-	: currentSec.value)
-
-const currentLabel = computed(() => formatMusicTime(previewSec.value))
-const durationLabel = computed(() => formatMusicTime(duration.value))
 
 const volumeValue = computed(() => muted.value ? 0 : volume.value)
 const volumePercent = computed(() => `${(volumeValue.value * 100).toFixed(2)}%`)
@@ -136,69 +114,6 @@ async function onPlayClick() {
 	store.play()
 }
 
-// ---------- 进度条：拖动预览 + 松手落点 ----------
-
-function pointerRatio(e: PointerEvent): number {
-	const el = trackEl.value
-	if (!el)
-		return 0
-	const rect = el.getBoundingClientRect()
-	if (rect.width <= 0)
-		return 0
-	return Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-}
-
-function onTrackDown(e: PointerEvent) {
-	if (duration.value <= 0)
-		return
-	if (e.pointerType === 'mouse' && e.button !== 0)
-		return
-	dragging.value = true
-	previewRatio.value = pointerRatio(e)
-	trackEl.value?.setPointerCapture(e.pointerId)
-	e.preventDefault()
-}
-
-function onTrackMove(e: PointerEvent) {
-	if (!dragging.value)
-		return
-	previewRatio.value = pointerRatio(e)
-}
-
-function onTrackUp(e: PointerEvent) {
-	if (!dragging.value)
-		return
-	const value = pointerRatio(e)
-	dragging.value = false
-	previewRatio.value = null
-	trackEl.value?.releasePointerCapture?.(e.pointerId)
-	store.seekToRatio(value)
-}
-
-function onTrackCancel(e: PointerEvent) {
-	if (!dragging.value)
-		return
-	dragging.value = false
-	previewRatio.value = null
-	trackEl.value?.releasePointerCapture?.(e.pointerId)
-}
-
-function onTrackKey(e: KeyboardEvent) {
-	const stepSec = 5
-	if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-		e.preventDefault()
-		store.seekTo(store.currentSec + (e.key === 'ArrowLeft' ? -stepSec : stepSec))
-	}
-	else if (e.key === 'Home') {
-		e.preventDefault()
-		store.seekTo(0)
-	}
-	else if (e.key === 'End') {
-		e.preventDefault()
-		store.seekTo(store.duration)
-	}
-}
-
 function onVolumeInput(e: Event) {
 	store.setVolume(Number((e.target as HTMLInputElement).value))
 }
@@ -211,33 +126,7 @@ function openPlaylist() {
 <template>
 <footer class="stage-controls">
 	<div class="controls-inner">
-		<div class="progress-block">
-			<span class="time-label current" :class="{ previewing: previewRatio !== null }">{{ currentLabel }}</span>
-			<div
-				ref="track"
-				class="progress-track"
-				:class="{ dragging }"
-				role="slider"
-				tabindex="0"
-				aria-label="播放进度，左右方向键微调 5 秒"
-				aria-valuemin="0"
-				:aria-valuemax="Math.round(duration)"
-				:aria-valuenow="Math.round(previewSec)"
-				:aria-valuetext="`${currentLabel} / ${durationLabel}`"
-				@pointerdown="onTrackDown"
-				@pointermove="onTrackMove"
-				@pointerup="onTrackUp"
-				@pointercancel="onTrackCancel"
-				@keydown="onTrackKey"
-			>
-				<span class="progress-rail" aria-hidden="true">
-					<span v-if="chorusStyle" class="progress-chorus" :style="chorusStyle" />
-				</span>
-				<span class="progress-fill" :style="{ transform: `scaleX(${ratio})` }" aria-hidden="true" />
-				<span class="progress-thumb" :style="{ insetInlineStart: `${ratio * 100}%` }" aria-hidden="true" />
-			</div>
-			<span class="time-label total">{{ durationLabel }}</span>
-		</div>
+		<BlogMusicProgress />
 
 		<div class="transport-row">
 			<div class="transport">
@@ -267,10 +156,10 @@ function openPlaylist() {
 				</button>
 			</div>
 
-			<div class="quick-pill" role="group" aria-label="播放器快捷开关">
+			<div ref="tools" class="quick-pill" :class="{ expanded: moreOpen }" role="group" aria-label="播放器快捷开关">
 				<button
 					type="button"
-					class="quick-btn"
+					class="quick-btn cover-toggle"
 					:class="{ active: props.coverVisible }"
 					:title="props.coverVisible ? '收起封面，专注歌词' : '显示封面'"
 					:aria-label="props.coverVisible ? '收起封面' : '显示封面'"
@@ -380,6 +269,9 @@ function openPlaylist() {
 				>
 					<Icon name="tabler:brand-netease-music" />
 				</a>
+				<button ref="moreButton" class="utility-btn more-button" type="button" aria-label="更多播放设置" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
+					<Icon name="tabler:dots" />
+				</button>
 			</div>
 		</div>
 	</div>
@@ -411,103 +303,6 @@ function openPlaylist() {
 	gap: clamp(0.7rem, 1.4vh, 1.1rem);
 	width: 100%;
 	min-width: 0;
-}
-
-// ---------- 进度条：时间在两侧，轨道居中拉满 ----------
-
-.progress-block {
-	display: grid;
-	grid-template-columns: 2.9rem minmax(0, 1fr) 2.9rem;
-	align-items: center;
-	gap: clamp(0.5rem, 1.2vw, 1rem);
-}
-
-.time-label {
-	font-size: 0.76rem;
-	font-weight: 500;
-	font-variant-numeric: tabular-nums;
-	letter-spacing: 0.04em;
-	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
-	user-select: none;
-
-	&.current {
-		text-align: end;
-		color: var(--stage-ink-2, rgb(233 236 255 / 74%));
-		transition: color 0.2s;
-	}
-
-	&.current.previewing {
-		color: var(--stage-accent, #A8C0FF);
-	}
-
-	&.total {
-		text-align: start;
-	}
-}
-
-.progress-track {
-	display: flex;
-	align-items: center;
-	position: relative;
-	height: 1.3rem;
-	cursor: pointer;
-	touch-action: none;
-
-	&:focus-visible {
-		border-radius: 0.5rem;
-		outline: 2px solid var(--stage-accent, #A8C0FF);
-		outline-offset: 0.35rem;
-	}
-}
-
-.progress-rail,
-.progress-fill {
-	position: absolute;
-	inset-inline: 0;
-	height: 0.32rem;
-	border-radius: 1rem;
-}
-
-.progress-rail {
-	overflow: hidden;
-	box-shadow: 0 0.18rem 0.55rem rgb(0 0 0 / 30%);
-	background: rgb(255 255 255 / 18%);
-}
-
-// 网易云标注的副歌区间：轨道上更亮的一段
-.progress-chorus {
-	position: absolute;
-	inset-block: 0;
-	border-radius: 1rem;
-	box-shadow: 0 0 0.7rem rgb(255 255 255 / 22%);
-	background: rgb(255 255 255 / 40%);
-}
-
-.progress-fill {
-	box-shadow: 0 0 0.6rem rgb(168 192 255 / 40%), 0 0.16rem 0.5rem rgb(0 0 0 / 28%);
-	background: linear-gradient(90deg, #E6ECFF, #A8C0FF);
-	transform-origin: left center;
-	transition: transform 0.2s linear;
-}
-
-.progress-thumb {
-	position: absolute;
-	opacity: 0;
-	inset-block-start: 50%;
-	width: 0.8rem;
-	height: 0.8rem;
-	border-radius: 50%;
-	box-shadow: 0 0 0 0.24rem rgb(168 192 255 / 22%), 0 0.2rem 0.5rem rgb(0 0 0 / 40%);
-	background: #FFF;
-	transform: translate(-50%, -50%) scale(0.7);
-	transition: opacity 0.2s, transform 0.2s;
-}
-
-.progress-track:hover .progress-thumb,
-.progress-track:focus-visible .progress-thumb,
-.progress-track.dragging .progress-thumb {
-	opacity: 1;
-	transform: translate(-50%, -50%) scale(1);
 }
 
 // ---------- 传输键 ----------
@@ -831,42 +626,68 @@ function openPlaylist() {
 	}
 }
 
+.more-button {
+	display: none;
+}
+
 @media (max-width: $breakpoint-mobile) {
 	.stage-controls {
-		padding: 0.15rem 1.05rem calc(0.7rem + env(safe-area-inset-bottom));
+		padding: 0 0.8rem calc(0.3rem + env(safe-area-inset-bottom));
 		background: linear-gradient(to top, rgb(5 7 16 / 94%) 18%, rgb(5 7 16 / 56%) 68%, rgb(5 7 16 / 0%) 100%);
 	}
 
-	.progress-block {
-		grid-template-columns: 2.6rem minmax(0, 1fr) 2.6rem;
-		gap: 0.5rem;
-	}
-
-	.progress-track {
-		height: 2.15rem;
-	}
-
-	.progress-rail,
-	.progress-fill {
-		height: 0.26rem;
-	}
-
-	.time-label {
-		font-size: 0.7rem;
-	}
-
 	.transport {
-		gap: clamp(0.7rem, 7vw, 1.7rem);
+		gap: clamp(0.45rem, 2.2vw, 1.1rem);
 	}
 
 	.transport-row {
-		flex-wrap: wrap;
-		row-gap: 0.35rem;
+		position: static;
+		margin-top: 0.25rem;
+	}
+
+	.controls-inner {
+		position: relative;
+	}
+
+	.more-button {
+		display: grid;
 	}
 
 	.quick-pill {
-		position: static;
-		margin-inline: auto;
+		display: none;
+		bottom: 2.7rem;
+
+		@media (max-width: 36rem) {
+			bottom: calc(100% + 0.25rem);
+		}
+
+		z-index: 5;
+
+		&.expanded {
+			display: flex;
+		}
+
+		.cover-toggle {
+			display: none;
+		}
+
+		.quick-btn:not(.cover-toggle) {
+			height: 2.4rem;
+			min-width: 2.4rem;
+		}
+	}
+
+	.utility-actions {
+		min-width: 0;
+	}
+
+	.volume-group {
+		min-width: 0;
+	}
+
+	.volume-slider {
+		min-width: 0;
+		max-width: 12vw;
 	}
 
 	.utility-actions {
@@ -891,7 +712,7 @@ function openPlaylist() {
 	.utility {
 		gap: 0.6rem;
 		min-height: 2.5rem;
-		margin-top: 0.3rem;
+		margin-top: 0;
 	}
 
 	.ghost-btn {
@@ -906,11 +727,8 @@ function openPlaylist() {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.progress-fill,
-	.progress-thumb,
 	.transport-btn,
-	.ghost-btn,
-	.time-label {
+	.ghost-btn {
 		transition: none;
 	}
 

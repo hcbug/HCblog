@@ -47,15 +47,11 @@ const emit = defineEmits<{
 
 const videoEl = useTemplateRef<HTMLVideoElement>('cover-video')
 
-/** 视频时长和歌曲差得多时按比例映射，避免 MV 自带的片头把整首拖偏 */
-function targetTime(): number {
-	const el = videoEl.value
-	const vDur = el && Number.isFinite(el.duration) ? el.duration : 0
-	const songDur = props.duration || 0
-	if (vDur > 2 && songDur > 2 && Math.abs(vDur - songDur) > 2)
-		return (props.currentTime / songDur) * vDur
-	return props.currentTime
-}
+const music = useMusicStore()
+const offset = ref(0)
+watch(() => props.mvSrc, () => {
+	offset.value = 0
+})
 
 function syncVideo(force = false) {
 	const el = videoEl.value
@@ -63,9 +59,16 @@ function syncVideo(force = false) {
 		return
 	if (!Number.isFinite(el.duration) || el.duration <= 0)
 		return
-	const target = Math.max(0, Math.min(targetTime(), el.duration - 0.06))
-	if (force || Math.abs(el.currentTime - target) > 0.9)
+	const time = music.getCurrentTime() + offset.value
+	const target = Math.max(0, Math.min(time, el.duration - 0.06))
+	const drift = target - el.currentTime
+	if (!el.seeking && (force || Math.abs(drift) > (props.playing ? 0.25 : 0.035)))
 		el.currentTime = target
+	el.playbackRate = props.playing && Math.abs(drift) > 0.04 ? 1 + Math.max(-0.08, Math.min(0.08, drift * 0.5)) : 1
+	if (time < 0 || time >= el.duration - 0.06) {
+		el.pause()
+		return
+	}
 	el.muted = true
 	el.volume = 0
 	if (props.playing) {
@@ -78,7 +81,7 @@ function syncVideo(force = false) {
 }
 
 watch(
-	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration],
+	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration, offset],
 	() => syncVideo(),
 	{ flush: 'post' },
 )
@@ -123,6 +126,17 @@ watch(() => props.mvOn, async (on) => {
 		<span class="cover-gloss" aria-hidden="true" />
 
 		<template v-if="mvOn">
+			<div class="mv-adjust" @click.stop>
+				<button type="button" aria-label="画面后退半秒" @click="offset -= 0.5">
+					−
+				</button>
+				<button type="button" title="重置画面偏移" @click="offset = 0">
+					画面 {{ offset.toFixed(1) }}s
+				</button>
+				<button type="button" aria-label="画面前进半秒" @click="offset += 0.5">
+					+
+				</button>
+			</div>
 			<button
 				type="button"
 				class="cover-chip"
@@ -425,6 +439,40 @@ watch(() => props.mvOn, async (on) => {
 
 	.cover-spin {
 		animation: none;
+	}
+}
+
+.mv-adjust {
+	display: flex;
+	position: absolute;
+	inset: 0.6rem 50% auto auto;
+	border-radius: 2rem;
+	background: #0009;
+	white-space: nowrap;
+	color: white;
+	translate: 50% 0;
+	z-index: 4;
+
+	button {
+		padding: 0.45rem;
+		font-size: 0.8rem;
+		color: inherit;
+	}
+}
+
+@media (max-width: $breakpoint-mobile) {
+	.stage-cover {
+		align-items: center;
+		gap: 1.25rem;
+	}
+
+	.cover-meta {
+		align-items: center;
+		text-align: center;
+	}
+
+	.cover-name {
+		font-size: 1.25rem;
 	}
 }
 </style>

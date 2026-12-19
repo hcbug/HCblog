@@ -62,9 +62,7 @@ const audioFailed = ref(false)
 const coverVisible = ref(true)
 const playlistOpen = ref(false)
 const hdrSupported = ref(false)
-const coverSlotEl = useTemplateRef<HTMLDivElement>('cover-slot')
-/** 移动端收起封面时用实测高度做 max-height 过渡，避免内容溢出叠到顶栏 */
-const { height: coverSlotHeight } = useElementSize(coverSlotEl)
+
 // 先按浅色渲染（与 SSR 一致），挂载后再读真实主题，避免水合类名不一致
 const isLight = ref(true)
 /** 副歌起点：让背景一起亮一下 */
@@ -82,7 +80,7 @@ let commentSeq = 0
 const mvOn = ref(false)
 const mvPayload = ref<MvPayload | null>(null)
 const mvLoading = ref(false)
-/** 页面按 250ms 采样当前播放进度，喂给封面视频做同步 */
+/** 页面按 100ms 采样当前播放进度，喂给封面视频做同步 */
 const syncSec = ref(0)
 let mvSeq = 0
 
@@ -223,7 +221,7 @@ async function boot() {
 	booting.value = false
 	booted = true
 	if (!initialId && music.currentSong)
-		syncQuery(music.currentSong.id, initialStart, true)
+		syncQuery(music.currentSong.id, music.getCurrentTime(), true)
 	if (music.hasSong && !music.playing)
 		scheduleGestureCheck()
 }
@@ -297,11 +295,18 @@ function resetMv() {
 }
 
 /** 打开影音模式：只拉地址，不暂停歌曲；视频静音、跟音频同步 */
+function toggleCover() {
+	if (coverVisible.value)
+		closeCoverMv()
+	coverVisible.value = !coverVisible.value
+}
+
 async function openMv() {
 	const song = currentSong.value
 	if (!song?.mvid)
 		return
 	if (mvPayload.value) {
+		coverVisible.value = true
 		mvOn.value = true
 		return
 	}
@@ -321,6 +326,7 @@ async function openMv() {
 			return
 		}
 		mvPayload.value = data
+		coverVisible.value = true
 		mvOn.value = true
 		syncSec.value = music.getCurrentTime()
 	}
@@ -337,6 +343,10 @@ async function openMv() {
 /** 从影音模式回到普通封面 */
 function closeCoverMv() {
 	mvOn.value = false
+	if (mvLoading.value) {
+		mvSeq++
+		mvLoading.value = false
+	}
 }
 
 /** 副歌起点：背景亮一下 */
@@ -348,12 +358,12 @@ function onCameraPush() {
 	}, 2600)
 }
 
-/** 250ms 采样一次进度，喂给封面视频做同步 */
+/** 100ms 采样一次进度，喂给封面视频做同步 */
 useIntervalFn(() => {
 	if (!mvOn.value)
 		return
 	syncSec.value = music.getCurrentTime()
-}, 250)
+}, 100)
 
 // ---------- 页面操作 ----------
 
@@ -412,6 +422,13 @@ function onKeydown(e: KeyboardEvent) {
 		if (playlistOpen.value || !hasSong.value)
 			return
 		music.togglePlay()
+	}
+	else if (e.key === 'm' || e.key === 'M') {
+		music.toggleMute()
+	}
+	else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+		e.preventDefault()
+		music.setVolume(music.volume + (e.key === 'ArrowUp' ? 0.05 : -0.05))
 	}
 	else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
 		if (playlistOpen.value || !hasSong.value)
@@ -527,7 +544,6 @@ useIntervalFn(() => {
 <div
 	class="music-page"
 	:class="{ 'is-light': isLight, 'is-cover-hidden': !showCover }"
-	:style="{ '--cover-content-h': coverSlotHeight ? `${coverSlotHeight}px` : undefined }"
 >
 	<BlogMusicStageBackdrop :pic="currentSong?.pic ?? ''" :light="isLight" :pulse="pushPulse" />
 
@@ -535,18 +551,26 @@ useIntervalFn(() => {
 		<button type="button" class="topbar-btn" title="返回" aria-label="返回" @click="goBack">
 			<Icon name="tabler:arrow-left" />
 		</button>
+		<div v-if="currentSong" class="view-actions">
+			<button v-if="currentSong.mvid && (isMobile || !showCover)" type="button" class="topbar-btn" :aria-pressed="mvOn" :disabled="mvLoading" @click="mvOn ? closeCoverMv() : openMv()">
+				<Icon name="tabler:movie" />{{ mvLoading ? '载入中' : mvOn ? '关闭 MV' : 'MV' }}
+			</button>
+			<button v-if="isMobile" type="button" class="topbar-btn" @click="toggleCover">
+				<Icon :name="showCover ? 'tabler:microphone' : 'tabler:disc'" />{{ showCover ? '歌词' : '封面' }}
+			</button>
+		</div>
 	</header>
 
 	<section class="stage-main" aria-label="播放舞台">
 		<section v-if="currentSong" class="stage-cover-col" :aria-hidden="!coverVisible" :inert="!coverVisible || undefined">
-			<div ref="cover-slot" class="cover-slot">
+			<div class="cover-slot">
 				<BlogMusicStageCover
 					:name="currentSong.name"
 					:artist="currentSong.artist"
 					:alias="currentSong.alias"
 					:pic="currentSong.pic"
 					:playing="playing"
-					:has-mv="!!currentSong.mvid"
+					:has-mv="!isMobile && !!currentSong.mvid"
 					:mv-src="mvCoverUrl"
 					:mv-on="mvOn"
 					:mv-loading="mvLoading"
@@ -558,7 +582,7 @@ useIntervalFn(() => {
 			</div>
 		</section>
 
-		<section class="stage-lyrics-col">
+		<section v-if="!isMobile || !showCover" class="stage-lyrics-col">
 			<div class="lyrics-slot">
 				<BlogMusicStageLyrics
 					:lines="lrcLines"
@@ -577,7 +601,7 @@ useIntervalFn(() => {
 			</div>
 		</section>
 
-		<aside v-if="commentVisible && activeComment" class="stage-hot" aria-label="网易云热评">
+		<aside v-if="commentVisible && activeComment && (!isMobile || !showCover)" class="stage-hot" aria-label="网易云热评">
 			<Transition name="hot-fade" mode="out-in">
 				<div
 					:key="activeComment.id"
@@ -596,28 +620,6 @@ useIntervalFn(() => {
 		</aside>
 	</section>
 
-	<div v-if="currentSong" class="stage-now" :aria-hidden="coverVisible" :inert="coverVisible || undefined">
-		<span class="now-cover" aria-hidden="true">
-			<img v-if="currentSong.pic" :src="currentSong.pic" alt="" referrerpolicy="no-referrer">
-			<Icon v-else name="tabler:music" />
-		</span>
-		<span class="now-meta">
-			<BlogMusicMarquee class="now-name" :text="currentSong.name" :speed="26" />
-			<BlogMusicMarquee v-if="currentSong.alias" class="now-alias" :text="`（${currentSong.alias}）`" :speed="22" />
-			<span class="now-artist">{{ currentSong.artist }}</span>
-		</span>
-		<button
-			v-if="currentSong.mvid"
-			type="button"
-			class="now-mv"
-			title="播放 MV"
-			aria-label="播放 MV"
-			@click="openMv"
-		>
-			<Icon name="tabler:movie" />
-		</button>
-	</div>
-
 	<h1 v-if="!showCover" class="visually-hidden">
 		{{ pageHeading }}
 	</h1>
@@ -627,7 +629,7 @@ useIntervalFn(() => {
 		:audio-failed="audioFailed"
 		:cover-visible="coverVisible"
 		@open-playlist="openPlaylist"
-		@toggle-cover="coverVisible = !coverVisible"
+		@toggle-cover="toggleCover"
 		@share="share"
 	/>
 
@@ -700,6 +702,23 @@ useIntervalFn(() => {
 }
 
 // ---------- 顶栏（图标化：左返回 / 中小圆点 / 右图标键） ----------
+
+.view-actions {
+	display: flex;
+	gap: 0.5rem;
+
+	.topbar-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.35rem;
+		width: auto;
+		padding-inline: 0.85rem;
+		border-radius: 2rem;
+		font-size: 0.88rem;
+		font-weight: 600;
+	}
+}
 
 .stage-topbar {
 	display: flex;
@@ -872,122 +891,6 @@ useIntervalFn(() => {
 	transform: translateY(-0.35rem);
 }
 
-// ---------- 收起封面后的紧凑歌曲信息（所有断点都会出现） ----------
-
-.stage-now {
-	display: flex;
-	align-items: center;
-	gap: 0.7rem;
-	position: relative;
-	overflow: hidden;
-	opacity: 0;
-	max-height: 0;
-	margin-inline: var(--stage-pad-x);
-	margin-bottom: 0;
-	padding: 0;
-	border: 0;
-	border-radius: 0.9rem;
-	background: rgb(255 255 255 / 5%);
-	transform: translateY(0.5rem);
-	transition:
-		max-height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-		padding 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-		margin 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-		opacity 0.35s ease,
-		transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-	pointer-events: none;
-	z-index: 2;
-}
-
-.music-page.is-cover-hidden .stage-now {
-	opacity: 1;
-	max-height: 8rem;
-	margin-bottom: 0.35rem;
-	padding: 0.5rem 0.6rem;
-	border: 1px solid rgb(255 255 255 / 8%);
-	transform: none;
-	pointer-events: auto;
-}
-
-.now-cover {
-	display: grid;
-	flex: none;
-	place-items: center;
-	overflow: hidden;
-	width: 2.6rem;
-	height: 2.6rem;
-	border-radius: 0.6rem;
-	background: rgb(255 255 255 / 8%);
-	font-size: 1.1rem;
-	color: var(--stage-ink-3);
-
-	img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-}
-
-.now-meta {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	gap: 0.08rem;
-	min-width: 0;
-}
-
-.now-name {
-	width: 100%;
-	font-size: 0.86rem;
-	font-weight: 600;
-	line-height: 1.35;
-	color: var(--stage-ink);
-}
-
-.now-alias {
-	width: 100%;
-	font-size: 0.68rem;
-	line-height: 1.4;
-	color: var(--stage-ink-3);
-}
-
-.now-artist {
-	overflow: hidden;
-	font-size: 0.7rem;
-	line-height: 1.35;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	color: var(--stage-ink-3);
-}
-
-.now-mv {
-	display: grid;
-	flex-shrink: 0;
-	place-items: center;
-	width: 2.15rem;
-	height: 2.15rem;
-	border: 1px solid rgb(255 255 255 / 14%);
-	border-radius: 50%;
-	background: rgb(255 255 255 / 8%);
-	font-size: 1rem;
-	color: var(--stage-ink-2);
-	transition: background-color 0.2s, color 0.2s, transform 0.2s;
-
-	&:hover {
-		background: rgb(255 255 255 / 16%);
-		color: var(--stage-ink);
-	}
-
-	&:active {
-		transform: scale(0.94);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--stage-accent);
-		outline-offset: 2px;
-	}
-}
-
 // ---------- 加载/加载失败的整页兜底 ----------
 
 .stage-fallback {
@@ -1120,26 +1023,17 @@ useIntervalFn(() => {
 	}
 
 	.stage-cover-col {
-		flex: none;
-		max-height: calc(var(--cover-content-h, 22rem) + 1rem);
-		padding-block: 0.2rem 0.8rem;
-		transition:
-			max-height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-			padding 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+		flex: 1;
+		overflow-y: auto;
 	}
 
 	.music-page.is-cover-hidden .stage-cover-col {
-		max-height: 0;
-		padding-block: 0;
+		display: none;
 	}
 
 	.cover-slot {
-		width: min(48vw, 11.5rem);
-		margin-inline: auto;
-	}
-
-	.music-page.is-cover-hidden .cover-slot {
-		transform: translateY(-0.9rem) scale(0.94);
+		width: min(70vw, 26rem, max(7rem, calc(100dvh - 22rem - env(safe-area-inset-bottom) - env(safe-area-inset-top))));
+		margin: auto;
 	}
 
 	.stage-lyrics-col {
@@ -1167,20 +1061,12 @@ useIntervalFn(() => {
 		-webkit-line-clamp: 2;
 	}
 
-	.music-page.is-cover-hidden .stage-now {
-		margin-bottom: 0.25rem;
-	}
-
 	.stage-fallback {
 		padding: 1.4rem calc(1.2rem + var(--stage-pad-x));
 	}
 }
 
 @media (max-width: $breakpoint-phone) {
-	.cover-slot {
-		width: min(46vw, 10.5rem);
-	}
-
 	.stage-hot {
 		width: min(18rem, calc(100% - 0.8rem));
 	}
@@ -1194,7 +1080,6 @@ useIntervalFn(() => {
 	.topbar-btn,
 	.fallback-btn,
 	.cover-slot,
-	.stage-now,
 	.stage-cover-col {
 		transition: none;
 	}

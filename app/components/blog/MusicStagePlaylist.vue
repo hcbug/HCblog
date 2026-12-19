@@ -12,13 +12,24 @@ const emit = defineEmits<{
 }>()
 
 const store = useMusicStore()
-const { songs, currentIdx, playing, status } = storeToRefs(store)
+const { songs, playing, status } = storeToRefs(store)
 
 /** 搜索：歌名 / 别名 / 歌手 / 歌曲 id / 序号 */
+const libraryTab = ref('all')
 const query = ref('')
+const sleepMinutes = ref(0)
+function setSleep(event: Event) {
+	sleepMinutes.value = Number((event.target as HTMLSelectElement).value)
+	store.setSleepTimer(sleepMinutes.value)
+}
+watch(() => store.sleepDeadline, (deadline) => {
+	if (!deadline)
+		sleepMinutes.value = 0
+})
 const filteredSongs = computed(() => {
 	const keyword = query.value.trim().toLowerCase()
-	const rows = songs.value.map((song, index) => ({ song, index }))
+	const source = libraryTab.value === 'favorites' ? store.favorites : libraryTab.value === 'recent' ? store.recentSongs : songs.value
+	const rows = source.map(song => ({ song, index: songs.value.findIndex(x => x.id === song.id) }))
 	if (!keyword)
 		return rows
 	return rows.filter(({ song, index }) =>
@@ -49,14 +60,30 @@ watch(() => props.open, async (open) => {
 })
 
 useEventListener('keydown', (e) => {
+	if (e.key === 'Tab' && props.open) {
+		const panel = closeBtn.value?.closest('aside')
+		const nodes = panel?.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, summary, a[href]')
+		if (nodes?.length) {
+			const first = nodes[0]!
+			const last = nodes[nodes.length - 1]!
+			if (e.shiftKey && document.activeElement === first) {
+				e.preventDefault()
+				last.focus()
+			}
+			else if (!e.shiftKey && document.activeElement === last) {
+				e.preventDefault()
+				first.focus()
+			}
+		}
+	}
 	if (e.key === 'Escape' && props.open) {
 		e.stopPropagation()
 		emit('close')
 	}
 })
 
-function pick(index: number) {
-	store.playAt(index)
+function pickSong(id: string) {
+	void store.playSongById(id)
 	emit('close')
 }
 </script>
@@ -81,7 +108,17 @@ function pick(index: number) {
 			</button>
 		</header>
 
-		<label v-if="songs.length" class="playlist-search">
+		<BlogMusicLibraryTools />
+		<small class="library-note">收藏与最近播放仅保存在当前浏览器</small>
+		<nav class="library-tabs" aria-label="音乐资料库">
+			<button v-for="tab in [{ id: 'all', label: '全部歌曲' }, { id: 'favorites', label: '我的收藏' }, { id: 'recent', label: '最近播放' }]" :key="tab.id" type="button" :aria-pressed="libraryTab === tab.id" @click="libraryTab = tab.id">
+				{{ tab.label }}
+			</button>
+			<button v-if="libraryTab === 'recent'" type="button" @click="store.clearRecentSongs">
+				清空
+			</button>
+		</nav>
+		<label class="playlist-search">
 			<Icon name="tabler:search" aria-hidden="true" />
 			<input
 				v-model="query"
@@ -92,19 +129,28 @@ function pick(index: number) {
 			>
 		</label>
 
-		<div v-if="songs.length" class="playlist-body scrollbar-hidden">
+		<div class="sleep-controls">
+			<label>睡眠定时
+				<select aria-label="睡眠定时" :value="sleepMinutes" @change="setSleep">
+					<option :value="0">关闭</option>
+					<option v-for="minutes in [15, 30, 45, 60, 90]" :key="minutes" :value="minutes">{{ minutes }} 分钟</option>
+				</select>
+			</label>
+			<small v-if="store.sleepDeadline">到 {{ new Date(store.sleepDeadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} 暂停</small>
+		</div>
+		<div v-if="songs.length || libraryTab !== 'all'" class="playlist-body scrollbar-hidden">
 			<button
 				v-for="row in filteredSongs"
 				:key="row.song.id"
 				type="button"
 				class="song-item"
-				:class="{ current: row.index === currentIdx }"
-				:aria-current="row.index === currentIdx ? 'true' : undefined"
-				@click="pick(row.index)"
+				:class="{ current: row.song.id === store.currentSong?.id }"
+				:aria-current="row.song.id === store.currentSong?.id ? 'true' : undefined"
+				@click="pickSong(row.song.id)"
 			>
 				<span class="song-index" aria-hidden="true">
-					<span v-if="row.index === currentIdx && playing" class="song-eq"><i /><i /><i /></span>
-					<span v-else>{{ row.index + 1 }}</span>
+					<span v-if="row.song.id === store.currentSong?.id && playing" class="song-eq"><i /><i /><i /></span>
+					<span v-else>{{ row.index >= 0 ? row.index + 1 : '♪' }}</span>
 				</span>
 				<span class="song-cover" aria-hidden="true">
 					<img v-if="row.song.pic" :src="row.song.pic" alt="" loading="lazy" referrerpolicy="no-referrer">
@@ -114,11 +160,11 @@ function pick(index: number) {
 					<span class="song-name">{{ row.song.name }}</span>
 					<span class="song-artist">{{ row.song.artist }}</span>
 				</span>
-				<Icon v-if="row.index === currentIdx" class="song-mark" name="tabler:disc" />
+				<Icon v-if="row.song.id === store.currentSong?.id" class="song-mark" name="tabler:disc" />
 			</button>
 
 			<p v-if="!filteredSongs.length" class="search-empty">
-				没有匹配的歌曲
+				{{ libraryTab === 'favorites' ? '还没有收藏歌曲，点击上方收藏按钮即可加入' : libraryTab === 'recent' ? '暂无播放记录' : '没有匹配的歌曲' }}
 			</p>
 		</div>
 
@@ -137,6 +183,43 @@ function pick(index: number) {
 </template>
 
 <style lang="scss" scoped>
+.library-note {
+	padding: 0 1rem;
+	font-size: 0.7rem;
+	color: #AAA;
+}
+
+.library-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding: 0.5rem 1rem;
+	color: #DDD;
+
+	button {
+		padding: 0.35rem;
+		border-radius: 0.4rem;
+	}
+	[aria-pressed="true"] { background: #FFFFFF20; }
+}
+
+.sleep-controls {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding: 0.75rem 1rem;
+	color: #DDD;
+
+	select {
+		margin-inline-start: 0.5rem;
+		padding: 0.3rem;
+		border-radius: 0.4rem;
+		background: #252735;
+		color: #EEE;
+	}
+}
+
 .playlist-mask {
 	position: fixed;
 	inset: 0;

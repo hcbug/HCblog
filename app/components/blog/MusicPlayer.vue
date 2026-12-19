@@ -42,7 +42,7 @@ const hdrStyle = computed(() => {
 // ---------- 面板 UI 状态（只属于视图，不进 store） ----------
 const expanded = ref(false)
 const moreOpen = ref(false)
-const playlistOpen = ref(false)
+const playlistOpen = ref(import.meta.client && !window.matchMedia('(min-width: 46rem)').matches)
 
 const isMusicPage = computed(() => route.path === '/music')
 
@@ -378,6 +378,7 @@ watch(() => route.fullPath, () => closePanel())
 			v-if="expanded"
 			:more-open="moreOpen"
 			:playlist-open="playlistOpen"
+			:dock-right="posDocked"
 			@close="closePanel"
 			@toggle-more="toggleMore"
 			@close-more="closeMore"
@@ -424,26 +425,31 @@ watch(() => route.fullPath, () => closePanel())
 				:tabindex="stripVisible ? 0 : -1"
 				@click="togglePanel"
 			>
-				<span v-if="currentLine" ref="strip-box" class="strip-box">
-					<span ref="strip-line" class="strip-line">
-						<template v-if="currentLine.words.length">
-							<span
-								v-for="(word, wordIndex) in currentLine.words"
-								:key="wordIndex"
-								class="strip-word"
-								:class="{ sung: wordIndex < musicStore.wordIndex, current: wordIndex === musicStore.wordIndex }"
-								:style="{ '--word-dur': `${Math.max(0.12, word.dur)}s` }"
-							>{{ word.text }}</span>
-						</template>
-						<template v-else>{{ currentLine.text }}</template>
+				<BlogMusicCountdownDots v-if="musicStore.countdown.active" class="capsule-dots" />
+				<span v-else-if="currentLine" ref="strip-box" class="strip-box" :class="{ 'effects-on': settings.effects }">
+					<span ref="strip-line" class="strip-line lyric-line active" :class="`fx-${musicStore.currentEffect.kind}`">
+						<span :key="musicStore.lrcIndex" class="lyric-anim">
+							<template v-if="currentLine.words.length">
+								<span
+									v-for="(word, wordIndex) in currentLine.words"
+									:key="wordIndex"
+									class="strip-word lyric-word" :data-text="word.text"
+									:class="[
+										{ 'sung': wordIndex < musicStore.wordIndex, 'current': wordIndex === musicStore.wordIndex, 'is-long': wordIndex === musicStore.wordIndex && word.dur >= 0.7 },
+										settings.effects && musicStore.emphasizedWords[musicStore.lrcIndex]?.[wordIndex] ? `word-fx-${musicStore.emphasizedWords[musicStore.lrcIndex]?.[wordIndex]}` : '',
+									]"
+									:style="{ '--wi': wordIndex, '--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s`, '--word-dur': `${Math.max(0.12, word.dur)}s` }"
+								>{{ word.text }}</span>
+							</template>
+							<template v-else>{{ currentLine.text }}</template>
+						</span>
 					</span>
 					<span v-if="settings.translate && currentLine.trans" ref="strip-trans" class="strip-trans">{{ currentLine.trans }}</span>
 				</span>
 				<span v-else class="strip-empty">{{ stripHint }}</span>
 			</button>
 
-			<BlogMusicCountdownDots class="capsule-dots" />
-
+			<BlogMusicCountdownDots v-if="musicStore.countdown.active && (!stripVisible || compactViewport)" class="mini-countdown" />
 			<button class="capsule-play" :aria-label="playing ? '暂停' : '播放'" @click="musicStore.togglePlay()">
 				<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
 			</button>
@@ -457,6 +463,8 @@ watch(() => route.fullPath, () => closePanel())
 </template>
 
 <style lang="scss" scoped>
+@use "../../assets/css/music-effects";
+
 .music-player {
 	--panel-width: 21rem;
 	--capsule-size: 2.5rem;
@@ -756,6 +764,11 @@ watch(() => route.fullPath, () => closePanel())
 	color: var(--c-text-1);
 	transition: transform 0.45s cubic-bezier(0.33, 1, 0.68, 1);
 
+	.lyric-anim, .strip-word {
+		display: inline-block;
+		position: relative;
+	}
+
 	.strip-word {
 		transition: color 0.2s;
 	}
@@ -777,7 +790,7 @@ watch(() => route.fullPath, () => closePanel())
 		background-repeat: no-repeat;
 		background-size: 0% 100%, 100% 100%;
 		color: transparent;
-		animation: strip-word-fill var(--word-dur, 0.3s) linear forwards;
+		animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
 		-webkit-text-fill-color: transparent;
 	}
 }
@@ -816,9 +829,15 @@ watch(() => route.fullPath, () => closePanel())
 	}
 }
 
+.mini-countdown {
+	font-size: 1.35rem;
+}
+
 .capsule-dots {
+	display: flex;
 	position: relative;
-	margin-inline: 0.1rem 0.15rem;
+	width: 100%;
+	font-size: 1.65rem;
 }
 
 // 胶囊下方的细进度线：宽度随胶囊伸缩，由 CSS 过渡抹平 4Hz 的更新粒度
@@ -857,16 +876,6 @@ watch(() => route.fullPath, () => closePanel())
 	}
 }
 
-@keyframes strip-word-fill {
-	from {
-		background-size: 0% 100%, 100% 100%;
-	}
-
-	to {
-		background-size: 100% 100%, 100% 100%;
-	}
-}
-
 @supports (overflow: clip) {
 	.capsule {
 		overflow: clip;
@@ -874,6 +883,10 @@ watch(() => route.fullPath, () => closePanel())
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.effects-on .lyric-line .lyric-anim, .effects-on .lyric-line .lyric-word, .effects-on .lyric-line .lyric-word::before, .effects-on .lyric-line .lyric-word::after {
+		animation: none;
+	}
+
 	.cover-disc {
 		animation: none;
 	}

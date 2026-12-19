@@ -4,10 +4,38 @@
  */
 const musicStore = useMusicStore()
 const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
+const query = ref('')
+const list = useTemplateRef<HTMLUListElement>('list')
+const rows = computed(() => {
+	const key = query.value.trim().toLowerCase()
+	return songs.value.map((song, index) => ({ song, index })).filter(({ song }) =>
+		!key || [song.name, song.artist, song.album, song.alias].some(value => value?.toLowerCase().includes(key)))
+})
+
+function locate() {
+	const el = list.value
+	const row = el?.querySelector<HTMLElement>('[aria-current="true"]')
+	if (el && row)
+		el.scrollTop = row.offsetTop - (el.clientHeight - row.offsetHeight) / 2
+}
+watch([currentIdx, list, query], () => {
+	if (!query.value)
+		locate()
+	else if (list.value)
+		list.value.scrollTop = 0
+}, { flush: 'post' })
 </script>
 
 <template>
 <div class="music-playlist">
+	<div class="queue-heading">
+		<strong><Icon name="tabler:playlist" /> 播放列表</strong>
+		<span>{{ query ? `${rows.length} / ` : '' }}{{ songs.length }} 首</span>
+	</div>
+	<label class="queue-search">
+		<Icon name="tabler:search" />
+		<input v-model="query" type="search" placeholder="搜索歌名 / 歌手" aria-label="搜索歌单" @keydown.esc.stop="query = ''">
+	</label>
 	<div v-if="status === 'loading' && !songs.length" class="list-state">
 		<Icon class="spinner" name="tabler:loader-2" />
 		<span>歌单加载中…</span>
@@ -22,8 +50,11 @@ const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
 	<div v-else-if="!songs.length" class="list-state">
 		<span>暂无歌曲</span>
 	</div>
-	<ul v-else class="song-list scrollbar-hidden">
-		<li v-for="(song, index) in songs" :key="song.id">
+	<p v-else-if="!rows.length" class="list-state">
+		没有匹配的歌曲
+	</p>
+	<ul v-else ref="list" class="song-list scrollbar-hidden">
+		<li v-for="{ song, index } in rows" :key="song.id">
 			<button
 				class="song-row"
 				:class="{ active: index === currentIdx }"
@@ -32,12 +63,14 @@ const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
 				:title="`${song.name} - ${song.artist}`"
 				@click="musicStore.playAt(index)"
 			>
-				<span class="song-index">
+				<img v-if="song.pic" :src="song.pic" alt="" loading="lazy" referrerpolicy="no-referrer">
+				<span v-else class="song-index">
 					<Icon v-if="index === currentIdx && playing" class="song-playing" name="tabler:volume" />
 					<template v-else>{{ index + 1 }}</template>
 				</span>
-				<span class="song-name">{{ song.name }}</span>
-				<span class="song-artist">{{ song.artist }}</span>
+				<span class="song-info"><span class="song-name">{{ song.name }}</span>
+					<span class="song-artist">{{ song.artist }}</span></span>
+				<Icon v-if="index === currentIdx" :name="playing ? 'tabler:volume' : 'tabler:player-pause'" />
 			</button>
 		</li>
 	</ul>
@@ -93,6 +126,7 @@ const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
 
 .song-list {
 	flex: 1 1 auto;
+	position: relative;
 	overflow-y: auto;
 	min-height: 0;
 	padding: 0.1rem 0.15rem 0.35rem;
@@ -113,7 +147,7 @@ const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
 	transition: background-color 0.15s, color 0.15s;
 	cursor: pointer;
 	content-visibility: auto;
-	contain-intrinsic-size: 2.1rem auto;
+	contain-intrinsic-size: 2.9rem auto;
 
 	&:hover {
 		background-color: var(--c-bg-soft);
@@ -180,6 +214,56 @@ const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
 	.song-row,
 	.retry-btn {
 		transition: none;
+	}
+}
+
+.queue-heading, .queue-search {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	margin: 0.25rem 0.5rem;
+	font-size: 0.76rem;
+}
+
+.queue-heading {
+	justify-content: space-between;
+}
+
+.queue-search {
+	padding: 0.4rem 0.6rem;
+	border: 1px solid var(--c-border);
+	border-radius: 2rem;
+	background: var(--c-bg-soft);
+
+	input {
+		width: 100%;
+		min-width: 0;
+		background: transparent;
+		font: inherit;
+		color: inherit;
+	}
+}
+
+.song-row img {
+	width: 2.05rem;
+	height: 2.05rem;
+	border-radius: 0.45rem;
+	object-fit: cover;
+}
+
+.song-info {
+	display: grid;
+	flex: 1;
+	gap: 0.12rem;
+	min-width: 0;
+
+	.song-name {
+		font-weight: 600;
+	}
+
+	.song-artist {
+		max-width: 100%;
+		text-align: start;
 	}
 }
 </style>
