@@ -2,7 +2,7 @@
 
 > 适用仓库：`hcbug/HCblog`（Clarity 主题，Nuxt 4 + @nuxt/content v3）
 > 线上地址：<https://blog.hcbu.cn>
-> 本文按 **Debian 13 + Node 24 + pnpm 11 + systemd + Nginx + Let's Encrypt + Cloudflare** 的现网架构编写。
+> 下文提供 Debian + Node + systemd + Nginx 的服务器部署示例，并不代表已经核实的现网操作系统、进程管理器或 CDN 配置。实际部署请以服务器配置为准。
 
 ---
 
@@ -719,3 +719,14 @@ pnpm hash
 ```
 
 条目按日期倒序显示，页面支持评论。
+
+## 2026 改版：功能与验证
+
+本轮新增音乐收藏、最近播放、睡眠定时、歌词复制和搜索跳转、全屏及系统媒体进度控制；首页新增内容发现、收藏和足迹入口；文章新增字号、专注模式、继续阅读与相关推荐。
+
+- 功能对照与人工验收：[docs/redesign-2026.md](docs/redesign-2026.md)
+- 更新文章：[博客大改2026](content/posts/2026/blog-redesign-2026.md)
+- 阅读记录回归检查：`node scripts/check-reading.mjs`
+- 音乐资料库回归检查：`node scripts/check-music-library.mjs`
+
+收藏与历史仅保存在当前浏览器，不会同步到服务器。使用服务器 SSR 部署时，请在目标服务器构建；本机 Windows 构建包含平台相关依赖，不应直接复制为 Linux 生产产物。
