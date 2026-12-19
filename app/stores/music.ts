@@ -43,7 +43,6 @@ export type LyricStatus = 'idle' | 'loading' | 'ready' | 'empty'
 export type LyricsSource = 'ttml' | 'yrc' | 'lrc' | 'none'
 
 export interface MusicSettings {
-	hdr: boolean
 	effects: boolean
 	translate: boolean
 	/** 注音（普通话拼音 / 粤语·日语罗马音） */
@@ -52,8 +51,6 @@ export interface MusicSettings {
 	serif: boolean
 	/** 显示网易云热评 */
 	comments: boolean
-	/** 是否在悬浮胶囊里显示歌词条（上一版的「歌词常驻」开关） */
-	capsuleLyric: boolean
 }
 
 const STORAGE_MODE = 'music-player.mode'
@@ -62,7 +59,7 @@ const STORAGE_PROGRESS = 'music-player.progress'
 const STORAGE_SETTINGS = 'music-player.settings'
 /** 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效 */
 const CACHE_TTL = 5 * 60 * 1000
-const DEFAULT_SETTINGS: MusicSettings = { hdr: true, effects: true, translate: true, phonetic: true, serif: false, comments: true, capsuleLyric: true }
+const DEFAULT_SETTINGS: MusicSettings = { effects: true, translate: true, phonetic: true, serif: false, comments: true }
 
 export function formatMusicTime(sec: number): string {
 	if (!Number.isFinite(sec) || sec < 0)
@@ -643,11 +640,9 @@ export const useMusicStore = defineStore('music', () => {
 		}).join('')
 	}
 
-	const pronPending = new Set<string>()
 	async function generatePronounce(lines: LrcLine[], songId: string) {
-		if (!settings.value.phonetic || !lines.length || pronPending.has(songId))
+		if (!settings.value.phonetic || !lines.length)
 			return
-		pronPending.add(songId)
 		try {
 			const hasKana = lines.some(line => KANA_RE.test(line.text))
 			const hasRoma = lines.some(line => !!line.roma)
@@ -666,6 +661,9 @@ export const useMusicStore = defineStore('music', () => {
 					return
 				for (const line of hanLines) {
 					line.pron = pinyin(line.text, { toneType: 'symbol', type: 'string', nonZh: 'consecutive' }).replace(/\s+/g, ' ').trim()
+					for (const word of line.words) {
+						word.pron = pinyin(word.text, { toneType: 'symbol', type: 'string', nonZh: 'consecutive' }).replace(/\s+/g, ' ').trim()
+					}
 					changed = true
 				}
 			}
@@ -686,6 +684,12 @@ export const useMusicStore = defineStore('music', () => {
 					})
 					if (ipa.trim()) {
 						line.pron = ipa
+						for (const word of line.words) {
+							word.pron = word.text.replace(/[A-Z][A-Z'’-]*/gi, (token) => {
+								const phones = dictionary[token.toLowerCase()] ?? dictionary[token.toLowerCase().replace(/’/g, '\'')]
+								return phones ? arpabetToIpa(phones) : token
+							}).trim()
+						}
 						changed = true
 					}
 				}
@@ -695,9 +699,6 @@ export const useMusicStore = defineStore('music', () => {
 				lrcLines.value = [...lrcLines.value]
 		}
 		catch {}
-		finally {
-			pronPending.delete(songId)
-		}
 	}
 
 	/** 网易云歌词 → 平台歌词行（yrc 逐字优先），附带翻译/音译并过滤署名行 */

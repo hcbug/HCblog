@@ -48,9 +48,27 @@ const emit = defineEmits<{
 const videoEl = useTemplateRef<HTMLVideoElement>('cover-video')
 
 const music = useMusicStore()
-const offset = ref(0)
-watch(() => props.mvSrc, () => {
-	offset.value = 0
+const videoDuration = ref(0)
+
+function onVideoReady() {
+	const el = videoEl.value
+	videoDuration.value = el && Number.isFinite(el.duration) ? el.duration : 0
+	syncVideo(true)
+}
+
+/**
+ * 音画对齐（自动，不需要手动拖偏移）：
+ * MV 通常比歌曲多出片头（厂牌 logo / 前奏），所以按「结尾对齐」——
+ * 多出来的时长当作片头，videoTime = songTime + (mvDuration - songDuration)；
+ * 两者时长差 < 1.2s 视为同一版本，直接从 0 对齐；MV 较短（被剪过）时按开头对齐。
+ */
+const autoOffset = computed(() => {
+	const songDur = props.duration || 0
+	const mvDur = videoDuration.value
+	if (songDur <= 1 || mvDur <= 1)
+		return 0
+	const diff = mvDur - songDur
+	return diff > 1.2 ? diff : 0
 })
 
 function syncVideo(force = false) {
@@ -59,7 +77,7 @@ function syncVideo(force = false) {
 		return
 	if (!Number.isFinite(el.duration) || el.duration <= 0)
 		return
-	const time = music.getCurrentTime() + offset.value
+	const time = music.getCurrentTime() + autoOffset.value
 	const target = Math.max(0, Math.min(time, el.duration - 0.06))
 	const drift = target - el.currentTime
 	if (!el.seeking && (force || Math.abs(drift) > (props.playing ? 0.25 : 0.035)))
@@ -81,7 +99,7 @@ function syncVideo(force = false) {
 }
 
 watch(
-	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration, offset],
+	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration, autoOffset],
 	() => syncVideo(),
 	{ flush: 'post' },
 )
@@ -120,23 +138,12 @@ watch(() => props.mvOn, async (on) => {
 			playsinline
 			preload="auto"
 			disablepictureinpicture
-			@loadedmetadata="syncVideo(true)"
+			@loadedmetadata="onVideoReady"
 			@canplay="syncVideo()"
 		/>
 		<span class="cover-gloss" aria-hidden="true" />
 
 		<template v-if="mvOn">
-			<div class="mv-adjust" @click.stop>
-				<button type="button" aria-label="画面后退半秒" @click="offset -= 0.5">
-					−
-				</button>
-				<button type="button" title="重置画面偏移" @click="offset = 0">
-					画面 {{ offset.toFixed(1) }}s
-				</button>
-				<button type="button" aria-label="画面前进半秒" @click="offset += 0.5">
-					+
-				</button>
-			</div>
 			<button
 				type="button"
 				class="cover-chip"
@@ -195,18 +202,20 @@ watch(() => props.mvOn, async (on) => {
 		0 1.5rem 3.5rem rgb(3 5 14 / 58%),
 		0 0.25rem 0.8rem rgb(3 5 14 / 35%);
 	background-color: rgb(255 255 255 / 6%);
+	transform: scale(0.95);
 	transform-origin: center;
 	transition:
-		transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+		transform 0.62s cubic-bezier(0.34, 1.56, 0.64, 1),
 		box-shadow 0.55s ease;
 }
 
-// 播放时只加强光晕；切歌时封面不再做「逐渐变大」动画
-.stage-cover.playing:not(.is-mv) .cover-frame {
+// 点播放：封面 / MV 一起「弹大」；暂停回弹变小（切歌时由页面抑制这个切换）
+.stage-cover.playing .cover-frame {
 	box-shadow:
 		inset 0 0 0 1px rgb(255 255 255 / 22%),
 		0 1.9rem 4.2rem rgb(3 5 14 / 62%),
 		0 0 3.2rem rgb(140 168 255 / 26%);
+	transform: scale(1.03);
 }
 
 .cover-img,
@@ -429,7 +438,7 @@ watch(() => props.mvOn, async (on) => {
 		transition: none;
 	}
 
-	.stage-cover.playing:not(.is-mv) .cover-frame {
+	.stage-cover.playing .cover-frame {
 		transform: none;
 	}
 
@@ -439,24 +448,6 @@ watch(() => props.mvOn, async (on) => {
 
 	.cover-spin {
 		animation: none;
-	}
-}
-
-.mv-adjust {
-	display: flex;
-	position: absolute;
-	inset: 0.6rem 50% auto auto;
-	border-radius: 2rem;
-	background: #0009;
-	white-space: nowrap;
-	color: white;
-	translate: 50% 0;
-	z-index: 4;
-
-	button {
-		padding: 0.45rem;
-		font-size: 0.8rem;
-		color: inherit;
 	}
 }
 

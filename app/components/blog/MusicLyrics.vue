@@ -3,14 +3,15 @@
  * 沉浸式歌词舞台：逐字高亮 + 13 种情绪演出 + 弹簧滚动 + 自由滑动。
  *
  * - 逐字填充用「双层背景 + background-clip:text」按当前字时值推进 background-size，
- *   文字本身就是字形蒙版，所以 HDR 填充与原来的字严格对齐（不会向下偏移）；
+ *   文字本身就是字形蒙版，填充与原来的字严格对齐（不会向下偏移）；
  * - 滚动用 app/utils/spring.ts 的二阶弹簧，换行时带一点拉伸回弹；
  *   用户主动滚动时让出控制权（此时取消虚化方便看清），停手一会儿后自动跟回当前行；
  * - 行级演出（放大/心跳/波浪/颤音/呐喊/柔光/流光/由虚到实/消散/破碎/约定/聚光灯）
  *   与词级演出（心碎成片、光带扫过、下划线……）由 app/utils/lyric-effects.ts 的
  *   规则产出，AI（/api/lyric-ai）在此基础上二次挑选；可整体关闭；
  * - 唱完的「消散 / 破碎」用持续状态而不是一次性动画，避免旧行闪一下又变回原样；
- * - HDR 只在检测到 HDR 屏幕且开启时生效，浅色主题下改用蓝色 HDR。
+ * - 注音按「词 / 字」逐项对齐到歌词下方（上下对应），行级罗马音只作为兜底；
+ * - 「网易云逐行」没有逐字时间轴：不做逐字卡拉OK，整句升起并变亮。
  */
 import type { LrcLine } from '~/utils/lyric'
 import type { LyricEffect, WordEffects } from '~/utils/lyric-effects'
@@ -22,8 +23,6 @@ const props = withDefaults(defineProps<{
 	effects: LyricEffect[]
 	activeIndex: number
 	wordIndex: number
-	/** 是否启用 HDR 歌词 */
-	hdr?: boolean
 	/** 是否启用情绪特效 */
 	effectsEnabled?: boolean
 	/** 是否显示翻译 */
@@ -35,7 +34,6 @@ const props = withDefaults(defineProps<{
 	/** 重点词：[行号][词号] -> 特效名 */
 	emphasized?: WordEffects
 }>(), {
-	hdr: false,
 	effectsEnabled: true,
 	translate: true,
 	anchor: 0.46,
@@ -52,17 +50,15 @@ const { countdown, currentSec, duration, introGuide, outroComment, settings } = 
 
 const rootEl = useTemplateRef<HTMLDivElement>('root')
 const trackEl = useTemplateRef<HTMLDivElement>('track')
-const colorMode = useColorMode()
 const reducedMotion = usePreferredReducedMotion()
 
-const hdrSupported = ref(false)
 /** 用户正在自己滑动：这段时间不虚化，方便逐句看清 */
 const freeScroll = ref(false)
 
 const activeEffect = computed(() => props.effects[props.activeIndex])
 const spotActive = computed(() => props.effectsEnabled && activeEffect.value?.kind === 'spot')
-const isDark = computed(() => colorMode.value === 'dark')
-const hdrActive = computed(() => props.hdr && hdrSupported.value)
+/** 「网易云逐行」没有逐字时间轴：整句表演，不做逐字渐变 */
+const lineOnly = computed(() => music.lyricsSource === 'lrc' && !props.compact)
 /** 注音开关：关掉后整行罗马音/拼音都不显示 */
 const phoneticOn = computed(() => settings.value.phonetic)
 const serifOn = computed(() => settings.value.serif)
@@ -105,22 +101,73 @@ function pronounceOf(line: LrcLine): string {
 	return line.pron ?? line.roma ?? ''
 }
 
-/** 小窗按时间段绑定音节，音节数量不符时保留原文。 */
-function alignPronunciation(line: LrcLine) {
-	const syllables = pronounceOf(line).trim().split(/\s+/)
-	const counts = line.words.map(word => word.text.match(/\p{Script=Han}/gu)?.length ?? 0)
-	if (!counts.some(Boolean) || counts.reduce((sum, count) => sum + count, 0) !== syllables.length)
+/**
+ * 把注音按「词 / 字」对齐到歌词下方：
+ * 1. 词上有 pron（自动生成的拼音 / 音标）→ 直接用；
+ * 2. 没有词级数据（TTML / 网易云罗马音）→ 按空格切音节，再按字数/词数匹配分配；
+ * 3. 实在对不上（音节太少）→ 返回 null，退回整行罗马音。
+ */
+function buildAnnotation(line: LrcLine): string[] | null {
+	const tokens = pronounceOf(line).trim().split(/\s+/).filter(Boolean)
+	const words = line.words
+	if (!tokens.length || !words.length)
 		return null
+	if (words.every(word => word.pron !== undefined))
+		return words.map(word => word.pron ?? '')
+
+	const weights = words.map((word) => {
+		const han = word.text.match(/\p{Script=Han}/gu)?.length ?? 0
+		return han || Math.max(1, word.text.trim().length)
+	})
+	const total = weights.reduce((sum, value) => sum + value, 0)
+	if (!total)
+		return null
+
+	// 粤拼等一字一音节的情况：按字数精确切
+	if (tokens.length === total) {
+		let cursor = 0
+		return weights.map((weight) => {
+			const start = cursor
+			cursor += weight
+			return tokens.slice(start, start + weight).join(' ')
+		})
+	}
+	// 词数正好相等：一一对应
+	if (tokens.length === words.length)
+		return tokens.slice()
+	// 太少就不硬凑，退回整行
+	if (tokens.length < words.length / 2)
+		return null
+	// 其余（日语罗马音等）：先保证每个词一个音节，多出来的优先给汉字词、
+	// 并从行尾往前分（日语句尾常是多音节汉字词），比按字数硬切更贴近听感。
+	const counts: number[] = []
+	for (let i = 0; i < words.length; i++) counts.push(1)
+	const isHan = words.map(word => /\p{Script=Han}/u.test(word.text))
+	if (tokens.length > words.length) {
+		const order = words.map((_, index) => index)
+			.sort((a, b) => Number(isHan[b]) - Number(isHan[a]) || b - a)
+		for (let left = tokens.length - words.length, step = 0; left > 0; left--, step++)
+			counts[order[step % order.length]!] += 1
+	}
+	else {
+		// 音节比词少：从汉字词开始分配，至少让有实义的词有注音
+		counts.fill(0)
+		const order = words.map((_, index) => index)
+			.sort((a, b) => Number(isHan[b]) - Number(isHan[a]) || a - b)
+		for (let left = tokens.length, step = 0; left > 0; left--, step++)
+			counts[order[step % order.length]!] += 1
+	}
 	let cursor = 0
 	return counts.map((count) => {
-		const start = cursor
-		cursor += count
-		return syllables.slice(start, cursor).join(' ')
+		const end = cursor + count
+		const chunk = tokens.slice(cursor, end).join(' ')
+		cursor = end
+		return chunk
 	})
 }
 
-const annotations = computed(() => props.compact && phoneticOn.value
-	? props.lines.map(alignPronunciation)
+const annotations = computed(() => phoneticOn.value
+	? props.lines.map(buildAnnotation)
 	: [])
 
 function karaokePercent(index: number): string {
@@ -135,17 +182,6 @@ function karaokePercent(index: number): string {
 	const ratio = (currentSec.value - first) / (end - first)
 	return `${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%`
 }
-
-const hdrStyle = computed(() => {
-	if (!hdrActive.value)
-		return {}
-	const spotColor = isDark.value ? '#ffffff' : '#4d8bff'
-	return {
-		'--hdr-fill': `url("${hdrPngDataUrl({ nits: 812, color: '#6aa4ff' })}")`,
-		'--hdr-spot': `url("${hdrPngDataUrl({ nits: 4060, color: spotColor })}")`,
-		'--hdr-whisper': `url("${hdrPngDataUrl({ nits: 507, color: '#6aa4ff' })}")`,
-	}
-})
 
 // 前奏导语与尾奏热评：AI 写的一句短句，只在对应段落出现
 const firstLineTime = computed(() => props.lines[0]?.time ?? 0)
@@ -162,8 +198,8 @@ const outroVisible = computed(() => !props.compact
 	&& currentSec.value > duration.value - 12)
 /** 前奏还没开口：三点倒计时浮在歌词中央 */
 const introDots = computed(() => props.activeIndex < 0 && countdown.value.active)
-/** 正在唱：三点倒计时跟在当前行文字后面 */
-const inlineDots = computed(() => countdown.value.active && props.activeIndex >= 0)
+/** 间奏：三点倒计时另起一行，跟在当前句下方（与前奏的浮动三点分开） */
+const gapDots = computed(() => countdown.value.active && props.activeIndex >= 0)
 
 function emphasisClass(lineIndex: number, wordIndex: number): string {
 	if (!props.effectsEnabled)
@@ -330,7 +366,6 @@ let resizeObserver: ResizeObserver | undefined
 let trackResizeObserver: ResizeObserver | undefined
 
 onMounted(() => {
-	hdrSupported.value = isHdrDisplay()
 	follow(true)
 	resizeObserver = new ResizeObserver(() => follow(true))
 	if (rootEl.value)
@@ -364,80 +399,85 @@ onBeforeUnmount(() => {
 	ref="root"
 	class="music-lyrics scrollbar-hidden"
 	:class="{
-		'hdr-on': hdrActive,
 		'effects-on': effectsEnabled,
 		'has-spot': spotActive,
 		'is-compact': compact,
 		'is-free-scroll': freeScroll,
 		'is-serif': serifOn,
+		'line-only': lineOnly,
 	}"
-	:style="{ ...hdrStyle, '--anchor': `${anchor * 100}%` }"
+	:style="{ '--anchor': `${anchor * 100}%` }"
 	role="group"
 	aria-label="歌词，点击某一行可跳转到对应时间"
 >
 	<div ref="track" class="lyric-track">
-		<p
-			v-for="(line, index) in lines"
-			:key="`${line.time}-${index}`"
-			class="lyric-line"
-			:class="[
-				`fx-${effects[index]?.kind ?? 'normal'}`,
-				line.singer ? `align-${line.singer.align}` : '',
-				{
-					'active': index === activeIndex,
-					'past': index < activeIndex,
-					'is-bg': line.background,
-					'co-active': coActive.has(index),
-				},
-			]"
-			:style="line.singer ? { '--singer-color': line.singer.color } : undefined"
-			:data-line="index"
-			:title="`跳转到 ${formatMusicTime(line.time)}`"
-			@click="onLineClick(line.time)"
-		>
-			<span v-if="showChip(index, line)" class="singer-chip">
-				<i aria-hidden="true" />
-				{{ line.singer!.name }}
-			</span>
-			<span class="lyric-anim">
-				<span class="lyric-text">
-					<template v-if="line.words.length">
-						<span v-for="(word, wi) in line.words" :key="wi" :class="annotations[index] ? 'annotated-word' : 'plain-word'">
-							<span
-								class="lyric-word"
-								:class="[
-									{
-										'sung': index < activeIndex || (index === activeIndex && wi < wordIndex),
-										'current': index === activeIndex && wi === wordIndex,
-										'is-long': isLongWord(index, wi, word.dur),
-									},
-									emphasisClass(index, wi),
-								]"
-								:style="{
-									'--word-dur': `${Math.max(0.12, word.dur)}s`,
-									'--wi': wi,
-									'--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s`,
-								}"
-								:data-text="word.text"
-							>{{ word.text }}</span>
-							<span v-if="annotations[index]" class="syllable" :class="{ lit: index === activeIndex && wi <= wordIndex }">{{ annotations[index]?.[wi] }}</span>
-						</span>
-					</template>
-					<template v-else>{{ line.text }}</template>
+		<template v-for="(line, index) in lines" :key="`${line.time}-${index}`">
+			<p
+				class="lyric-line"
+				:class="[
+					`fx-${effects[index]?.kind ?? 'normal'}`,
+					line.singer ? `align-${line.singer.align}` : '',
+					{
+						'active': index === activeIndex,
+						'past': index < activeIndex,
+						'is-bg': line.background,
+						'co-active': coActive.has(index),
+					},
+				]"
+				:style="line.singer ? { '--singer-color': line.singer.color } : undefined"
+				:data-line="index"
+				:title="`跳转到 ${formatMusicTime(line.time)}`"
+				@click="onLineClick(line.time)"
+			>
+				<span v-if="showChip(index, line)" class="singer-chip">
+					<i aria-hidden="true" />
+					{{ line.singer!.name }}
 				</span>
-				<span
-					v-if="phoneticOn && !annotations[index] && pronounceOf(line)"
-					class="lyric-roma"
-					:class="{ 'is-karaoke': !compact && index === activeIndex }"
-					:style="index === activeIndex ? { '--karaoke': karaokePercent(index) } : undefined"
-				>{{ pronounceOf(line) }}</span>
-				<span v-if="translate && line.trans" class="lyric-trans">{{ line.trans }}</span>
-				<BlogMusicCountdownDots
-					v-if="inlineDots && index === activeIndex"
-					class="lyric-countdown"
-				/>
-			</span>
-		</p>
+				<span class="lyric-anim">
+					<span class="lyric-text">
+						<template v-if="line.words.length">
+							<span v-for="(word, wi) in line.words" :key="wi" :class="annotations[index] ? 'annotated-word' : 'plain-word'">
+								<span
+									class="lyric-word"
+									:class="[
+										{
+											'sung': index < activeIndex || (index === activeIndex && wi < wordIndex),
+											'current': index === activeIndex && wi === wordIndex,
+											'is-long': isLongWord(index, wi, word.dur),
+										},
+										emphasisClass(index, wi),
+									]"
+									:style="{
+										'--word-dur': `${Math.max(0.12, word.dur)}s`,
+										'--wi': wi,
+										'--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s`,
+									}"
+									:data-text="word.text"
+								>{{ word.text }}</span>
+								<span v-if="annotations[index]" class="syllable" :class="{ lit: index === activeIndex && wi <= wordIndex }">{{ annotations[index]?.[wi] }}</span>
+							</span>
+						</template>
+						<template v-else>{{ line.text }}</template>
+					</span>
+					<span
+						v-if="phoneticOn && !annotations[index] && pronounceOf(line)"
+						class="lyric-roma"
+						:class="{ 'is-karaoke': !compact && index === activeIndex }"
+						:style="index === activeIndex ? { '--karaoke': karaokePercent(index) } : undefined"
+					>{{ pronounceOf(line) }}</span>
+					<span v-if="translate && line.trans" class="lyric-trans">{{ line.trans }}</span>
+				</span>
+			</p>
+			<!-- 间奏倒计时：另起一行，不挤在歌词/注音里 -->
+			<div
+				v-if="gapDots && index === activeIndex"
+				class="lyric-countdown-row"
+				:class="line.singer ? `align-${line.singer.align}` : ''"
+				aria-hidden="true"
+			>
+				<BlogMusicCountdownDots />
+			</div>
+		</template>
 	</div>
 
 	<Transition name="lyric-note">
@@ -602,7 +642,7 @@ onBeforeUnmount(() => {
 	}
 
 	&.active {
-		--line-scale: 1.02;
+		--line-scale: 1;
 		--line-opacity: 1;
 		--line-bar-opacity: 0.95;
 		--word-base: var(--c-text-1);
@@ -640,7 +680,7 @@ onBeforeUnmount(() => {
 		position: relative;
 	}
 
-	// 逐字：用双层背景做卡拉OK填充，字形本身就是蒙版，HDR 层与文字完全对齐
+	// 逐字：用双层背景做卡拉OK填充，字形本身就是蒙版
 	.lyric-word {
 		display: inline-block;
 		position: relative;
@@ -650,6 +690,9 @@ onBeforeUnmount(() => {
 
 		&.sung {
 			color: var(--c-primary);
+
+			/* 唱过的字保持抬起，不回落到基线（“唱到上升，唱过不降”） */
+			translate: 0 -0.075em;
 		}
 
 		// 唱到的字微微抬高：卡拉OK 的“亮起 + 顶一下”
@@ -708,22 +751,26 @@ onBeforeUnmount(() => {
 		color: var(--c-text-3);
 		transition: color 0.3s;
 	}
+}
 
-	// 间奏三点：另起一行，跟在当前句下方，不挤进歌词文字里
-	.lyric-countdown {
-		display: flex;
-		min-height: 1em;
-		margin-top: 0.34em;
-		padding-inline-start: 0.1em;
-		font-size: 0.62em;
-		color: var(--c-primary);
-	}
+// 间奏三点：独立成行（放在 .lyric-line 之外），风格对齐前奏的浮动三点
+.lyric-countdown-row {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	min-height: 1.2em;
+	margin: -0.15em 0 0.25em;
+	padding-inline: 1.55em 0.6em;
+	font-size: 0.72em;
+	color: var(--c-primary);
+	pointer-events: none;
 
-	&.align-right .lyric-countdown {
+	&.align-right {
 		justify-content: flex-end;
+		padding-inline: 0.6em 1.55em;
 	}
 
-	&.align-center .lyric-countdown {
+	&.align-center {
 		justify-content: center;
 	}
 }
@@ -816,35 +863,56 @@ onBeforeUnmount(() => {
 	pointer-events: none;
 }
 
-// ---------- HDR 歌词 ----------
+// ---------- 注音与歌词「上下对应」 ----------
 
-.hdr-on {
-	.lyric-word.current {
-		background-image:
-			var(--hdr-fill),
-			linear-gradient(var(--word-base), var(--word-base));
+.annotated-word {
+	display: inline-grid;
+	justify-items: center;
+	padding-inline: 0.04em;
+	vertical-align: top;
+}
+
+.syllable {
+	opacity: 0.66;
+	margin-top: 0.08em;
+	font-family: var(--font-monospace, ui-monospace, monospace);
+	font-size: 0.52em;
+	font-weight: 400;
+	letter-spacing: 0.02em;
+	line-height: 1.35;
+	white-space: nowrap;
+	color: var(--c-text-3);
+	transition: color 0.25s ease, opacity 0.25s ease;
+
+	&.lit {
+		opacity: 1;
+		color: var(--c-primary);
+	}
+}
+
+// ---------- 「网易云逐行」：不做逐字渐变，整句升起并整体点亮 ----------
+
+.line-only {
+	.lyric-line .lyric-anim {
+		transition: translate 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
 	}
 
-	.lyric-line.fx-whisper .lyric-word.current {
-		background-image:
-			var(--hdr-whisper),
-			linear-gradient(var(--word-base), var(--word-base));
+	.lyric-line.active .lyric-anim,
+	.lyric-line.past .lyric-anim {
+		translate: 0 -0.1em;
 	}
 
-	.lyric-line.fx-spot {
-		.lyric-word.sung,
-		.lyric-word.current {
-			/* stylelint-disable-next-line property-no-vendor-prefix */
-			-webkit-background-clip: text;
-			background-clip: text;
-			background-image:
-				var(--hdr-spot),
-				linear-gradient(var(--word-base), var(--word-base));
-			background-repeat: no-repeat;
-			background-size: 100% 100%, 100% 100%;
-			color: transparent;
-			-webkit-text-fill-color: transparent;
-		}
+	.lyric-word.sung {
+		translate: 0 0;
+	}
+
+	.lyric-line.active .lyric-word,
+	.lyric-line.active .lyric-word.current {
+		background-image: none;
+		color: var(--c-primary);
+		animation: none;
+		translate: 0 0;
+		-webkit-text-fill-color: currentcolor;
 	}
 }
 

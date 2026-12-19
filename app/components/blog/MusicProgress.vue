@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { formatMusicTime } from '~/stores/music'
 
+const props = withDefaults(defineProps<{
+	/** 小窗样式：左侧显示「剩余时间」、时间贴边 */
+	compact?: boolean
+}>(), {
+	compact: false,
+})
+
 const store = useMusicStore()
 const { currentSec, duration, chorusRange } = storeToRefs(store)
 const trackEl = useTemplateRef<HTMLDivElement>('track')
@@ -36,6 +43,12 @@ const previewSec = computed(() => previewRatio.value !== null
 
 const currentLabel = computed(() => formatMusicTime(previewSec.value))
 const durationLabel = computed(() => formatMusicTime(duration.value))
+/** 小窗左侧显示距离结束还有多久 */
+const leftLabel = computed(() => props.compact && duration.value > 0
+	? `-${formatMusicTime(Math.max(0, (duration.value || 0) - previewSec.value))}`
+	: currentLabel.value)
+/** 让圆点始终落在轨道内，不会在 0% / 100% 时压到两侧的时间文字 */
+const thumbPos = computed(() => `clamp(0.44rem, ${(ratio.value * 100).toFixed(2)}%, calc(100% - 0.44rem))`)
 
 // ---------- 进度条：拖动预览 + 松手落点 ----------
 
@@ -111,7 +124,7 @@ function onTrackKey(e: KeyboardEvent) {
 
 <template>
 <div class="progress-block">
-	<span class="time-label current" :class="{ previewing: previewRatio !== null }">{{ currentLabel }}</span>
+	<span class="time-label current" :class="{ previewing: previewRatio !== null }">{{ leftLabel }}</span>
 	<div
 		ref="track"
 		class="progress-track"
@@ -134,7 +147,7 @@ function onTrackKey(e: KeyboardEvent) {
 			<span v-if="chorusStyle" class="progress-chorus" :style="chorusStyle" />
 		</span>
 		<span class="progress-fill" :style="{ transform: `scaleX(${ratio})` }" aria-hidden="true" />
-		<span class="progress-thumb" :style="{ insetInlineStart: `${ratio * 100}%` }" aria-hidden="true" />
+		<span class="progress-thumb" :style="{ insetInlineStart: thumbPos }" aria-hidden="true" />
 	</div>
 	<span class="time-label total">{{ durationLabel }}</span>
 </div>
@@ -246,13 +259,25 @@ function onTrackKey(e: KeyboardEvent) {
 	--stage-ink-2: var(--c-text-1);
 	--stage-ink-3: var(--c-text-2);
 
-	grid-template-columns: 2.5rem minmax(0, 1fr) 2.5rem;
+	grid-template-columns: 2.7rem minmax(0, 1fr) 2.7rem;
 	gap: 0.3rem;
 	position: relative;
 	padding: 0 0.65rem;
 
 	.progress-track {
 		height: 2.15rem;
+	}
+
+	.time-label {
+		font-size: 0.72rem;
+	}
+
+	.time-label.current {
+		text-align: start;
+	}
+
+	.time-label.total {
+		text-align: end;
 	}
 }
 

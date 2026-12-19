@@ -53,7 +53,7 @@ const MODE_META = {
 const modeMeta = computed(() => MODE_META[mode.value] ?? MODE_META.list)
 const modeTitle = computed(() => `播放模式：${modeMeta.value.label}`)
 
-function toggleSetting(key: 'translate' | 'phonetic' | 'serif' | 'effects' | 'hdr' | 'comments') {
+function toggleSetting(key: 'translate' | 'phonetic' | 'serif' | 'effects' | 'comments') {
 	store.setSetting(key, !store.settings[key])
 }
 
@@ -190,17 +190,6 @@ function openPlaylist() {
 				>
 					<Icon name="tabler:sparkles" />
 				</button>
-				<button
-					type="button"
-					class="quick-btn is-hdr"
-					:class="{ active: settings.hdr }"
-					:title="settings.hdr ? '关闭 HDR 亮屏' : '开启 HDR 亮屏'"
-					:aria-label="settings.hdr ? '关闭 HDR 亮屏' : '开启 HDR 亮屏'"
-					@click="toggleSetting('hdr')"
-				>
-					<Icon name="tabler:sun-high" />
-					<span>HDR</span>
-				</button>
 			</div>
 		</div>
 
@@ -288,6 +277,7 @@ function openPlaylist() {
 }
 
 .controls-inner {
+	position: relative;
 	width: 100%;
 	max-width: 84rem;
 	margin-inline: auto;
@@ -326,17 +316,23 @@ function openPlaylist() {
 }
 
 .quick-pill {
-	display: flex;
+	display: none;
 	align-items: center;
 	gap: 0.12rem;
 	position: absolute;
 	inset-inline-end: 0;
+	bottom: calc(100% + 0.4rem);
 	padding: 0.26rem;
 	border: 1px solid rgb(255 255 255 / 10%);
 	border-radius: 2rem;
 	box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 28%);
 	background: rgb(18 21 31 / 72%);
 	backdrop-filter: blur(0.8rem) saturate(1.15);
+	z-index: 6;
+
+	&.expanded {
+		display: flex;
+	}
 }
 
 .quick-btn {
@@ -358,15 +354,6 @@ function openPlaylist() {
 
 	&.active {
 		color: var(--stage-accent, #A8C0FF);
-	}
-
-	&.is-hdr {
-		width: auto;
-		padding-inline: 0.55rem 0.7rem;
-		border-radius: 1rem;
-		font-size: 0.62rem;
-		font-weight: 700;
-		letter-spacing: 0.06em;
 	}
 
 	&:focus-visible {
@@ -627,7 +614,7 @@ function openPlaylist() {
 }
 
 .more-button {
-	display: none;
+	display: grid;
 }
 
 @media (max-width: $breakpoint-mobile) {
@@ -654,18 +641,7 @@ function openPlaylist() {
 	}
 
 	.quick-pill {
-		display: none;
-		bottom: 2.7rem;
-
-		@media (max-width: 36rem) {
-			bottom: calc(100% + 0.25rem);
-		}
-
-		z-index: 5;
-
-		&.expanded {
-			display: flex;
-		}
+		bottom: calc(100% + 0.25rem);
 
 		.cover-toggle {
 			display: none;

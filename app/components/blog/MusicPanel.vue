@@ -1,24 +1,24 @@
 <script setup lang="ts">
 /**
- * 播放器展开面板：模糊封面底 + 半透明卡片，宽屏并排显示歌单和歌词，窄屏在两者间切换。
- * 歌词直接复用 <BlogMusicLyrics compact>，与沉浸式页面共用弹簧滚动、逐字填充与情绪特效；
- * 所有播放数据都来自 useMusicStore()，这里只负责展示与拖动进度条。
+ * 播放器展开面板（小窗）：封面渐变玻璃卡 + 播放控制 + 歌单。
+ * - 宽屏：面板本身显示歌单；歌词是一张同宽同高的独立卡片，从面板右侧（停靠右侧栏时改为左侧）展开；
+ * - 窄屏（移动端）：面板内用「歌单 / 歌词」分段标签切换，省出侧边的空间；
+ * - 歌词栏与胶囊歌词条共用一个开关，交给 MusicPlayer 统一控制。
  */
-import { isHdrDisplay } from '../../utils/hdr'
-
-defineProps<{
+const props = defineProps<{
 	/** 更多控制浮层是否展开 */
 	moreOpen: boolean
 	dockRight: boolean
-	/** 中间区域是否显示歌单 */
-	playlistOpen: boolean
+	/** 歌词栏 / 胶囊歌词条是否展开 */
+	lyricsOpen: boolean
 }>()
 
 const emit = defineEmits<{
 	close: []
 	toggleMore: []
 	closeMore: []
-	togglePlaylist: []
+	toggleLyrics: []
+	setLyrics: [open: boolean]
 }>()
 
 const wide = useMediaQuery('(min-width: 46rem)')
@@ -30,25 +30,14 @@ const {
 	playing,
 	lrcLines,
 	lrcIndex,
-	wordIndex,
-	effects,
-	settings,
-	emphasizedWords,
-	volume,
-	muted,
 	status,
 	songs,
 	playlistLabel,
 	lyricStatus,
 	mode,
+	volume,
+	muted,
 } = storeToRefs(musicStore)
-
-// HDR 歌词：这里只负责检测屏幕能力，逐字填充的 HDR 样式由 <BlogMusicLyrics> 自己处理
-const hdrSupported = ref(false)
-const hdrActive = computed(() => settings.value.hdr && hdrSupported.value)
-onMounted(() => {
-	hdrSupported.value = isHdrDisplay()
-})
 
 // ---------- 文案 ----------
 
@@ -82,9 +71,6 @@ const emptyHint = computed(() => {
 	return '暂无歌词，纯音乐也动人'
 })
 
-/** 有歌有词时才交给滚动歌词引擎，否则展示空状态提示 */
-const showLyrics = computed(() => !!currentSong.value && lrcLines.value.length > 0)
-
 // ---------- 其它控制 ----------
 
 const modeTip = computed(() => ({
@@ -99,7 +85,6 @@ const modeIcon = computed(() => {
 	return mode.value === 'random' ? 'tabler:arrows-cross' : 'tabler:repeat'
 })
 
-// Tabler 音量图标：volume=双弧（最大）、volume-2=单弧（较小）、volume-off=静音
 const volumeIcon = computed(() => {
 	if (muted.value || volume.value <= 0)
 		return 'tabler:volume-off'
@@ -114,22 +99,20 @@ function onVolumeInput(event: Event) {
 
 /** 打开 /music 沉浸式页面，并把当前播放进度带过去 */
 function openImmersive() {
-	const song = currentSong.value
-	if (!song)
+	if (!currentSong.value)
 		return
 	void router.push('/music')
 	emit('close')
 }
 
-/** 胶囊歌词条显隐（与设置联动） */
-function toggleCapsuleLyric() {
-	musicStore.setSetting('capsuleLyric', !settings.value.capsuleLyric)
+function setTab(open: boolean) {
+	emit('setLyrics', open)
 }
 </script>
 
 <template>
-<section class="music-panel" role="dialog" aria-label="音乐播放器">
-	<!-- 封面模糊底 + 主题色纱罩 -->
+<section class="music-panel" :class="{ 'has-lyrics': lyricsOpen }" role="dialog" aria-label="音乐播放器">
+	<!-- 封面模糊底 + 随封面变化的渐变纱罩 -->
 	<div class="panel-backdrop" aria-hidden="true">
 		<img v-if="currentSong?.pic" class="panel-backdrop-img" :src="currentSong.pic" alt="" referrerpolicy="no-referrer">
 		<div class="panel-backdrop-veil" />
@@ -151,23 +134,22 @@ function toggleCapsuleLyric() {
 			</div>
 		</div>
 		<div class="panel-actions">
-			<button class="icon-btn" :class="{ active: !playlistOpen }" :aria-pressed="!playlistOpen" :title="playlistOpen ? '显示歌词' : wide ? '收起歌词' : '返回歌单'" aria-label="切换歌词与歌单" @click="emit('togglePlaylist')">
-				<Icon :name="!wide && !playlistOpen ? 'tabler:playlist' : 'tabler:music'" />
-			</button>
 			<button
-				class="icon-btn"
-				:class="{ active: settings.capsuleLyric }"
-				:aria-pressed="settings.capsuleLyric"
-				:aria-label="settings.capsuleLyric ? '隐藏胶囊歌词条' : '显示胶囊歌词条'"
-				:title="settings.capsuleLyric ? '隐藏胶囊歌词' : '显示胶囊歌词'"
-				@click="toggleCapsuleLyric"
+				type="button"
+				class="icon-btn lyrics-toggle"
+				:class="{ active: lyricsOpen }"
+				:aria-pressed="lyricsOpen"
+				:aria-label="lyricsOpen ? '隐藏歌词' : '显示歌词'"
+				:title="lyricsOpen ? '隐藏歌词（胶囊歌词条一起收起）' : '展开歌词（胶囊歌词条一起出现）'"
+				@click="emit('toggleLyrics')"
 			>
-				<Icon name="tabler:subtitles" />
+				<Icon name="tabler:music" />
 			</button>
-			<button class="icon-btn" aria-label="打开沉浸式歌词页" title="沉浸式歌词页" @click="openImmersive">
+			<button type="button" class="icon-btn immersive-btn" aria-label="打开沉浸式歌词页" title="沉浸式歌词页" @click="openImmersive">
 				<Icon name="tabler:arrows-maximize" />
 			</button>
 			<button
+				type="button"
 				class="icon-btn more-trigger"
 				:class="{ active: moreOpen }"
 				:aria-expanded="moreOpen"
@@ -177,7 +159,7 @@ function toggleCapsuleLyric() {
 			>
 				<Icon name="tabler:dots" />
 			</button>
-			<button class="icon-btn" aria-label="收起播放器" title="收起" @click="emit('close')">
+			<button type="button" class="icon-btn" aria-label="收起播放器" title="收起" @click="emit('close')">
 				<Icon name="tabler:chevron-down" />
 			</button>
 		</div>
@@ -190,22 +172,24 @@ function toggleCapsuleLyric() {
 	</div>
 
 	<!-- 进度条 -->
-	<BlogMusicProgress class="compact" />
+	<BlogMusicProgress class="compact" compact />
 
-	<!-- 播放控制 -->
+	<!-- 播放控制：模式 | 上一首·播放·下一首（居中对称）| 音量 -->
 	<div class="panel-controls">
-		<button class="ctrl-btn" :aria-label="`播放模式：${modeTip}`" :title="modeTip" @click="musicStore.cycleMode()">
+		<button class="ctrl-btn mode-btn" :aria-label="`播放模式：${modeTip}`" :title="modeTip" @click="musicStore.cycleMode()">
 			<Icon :name="modeIcon" />
 		</button>
-		<button class="ctrl-btn" aria-label="上一首" title="上一首" @click="musicStore.step(-1)">
-			<Icon name="tabler:player-skip-back-filled" />
-		</button>
-		<button class="ctrl-btn play-btn" :aria-label="playing ? '暂停' : '播放'" @click="musicStore.togglePlay()">
-			<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
-		</button>
-		<button class="ctrl-btn" aria-label="下一首" title="下一首" @click="musicStore.stepNext()">
-			<Icon name="tabler:player-skip-forward-filled" />
-		</button>
+		<div class="panel-transport">
+			<button class="ctrl-btn" aria-label="上一首" title="上一首" @click="musicStore.step(-1)">
+				<Icon name="tabler:player-skip-back-filled" />
+			</button>
+			<button class="ctrl-btn play-btn" :aria-label="playing ? '暂停' : '播放'" :title="playing ? '暂停' : '播放'" @click="musicStore.togglePlay()">
+				<Icon :name="playing ? 'tabler:player-pause-filled' : 'tabler:player-play-filled'" />
+			</button>
+			<button class="ctrl-btn" aria-label="下一首" title="下一首" @click="musicStore.stepNext()">
+				<Icon name="tabler:player-skip-forward-filled" />
+			</button>
+		</div>
 		<div class="volume-group" :style="{ '--volume-p': volumePercent }">
 			<button
 				class="tool-btn"
@@ -216,49 +200,72 @@ function toggleCapsuleLyric() {
 				<Icon :name="volumeIcon" />
 			</button>
 			<input
-				:title="volumePercent" class="volume-slider"
+				class="volume-slider"
 				type="range"
 				min="0"
 				max="1"
 				step="0.01"
 				:value="muted ? 0 : volume"
+				:title="volumePercent"
 				aria-label="音量"
 				@input="onVolumeInput"
 			>
-			<span class="volume-value">{{ volumePercent }}</span>
 		</div>
 	</div>
 
-	<BlogMusicPlaylist v-show="wide || playlistOpen" class="stage-playlist" />
-	<Transition name="panel-view">
-		<section v-if="!playlistOpen" class="panel-stage" :class="{ reverse: dockRight }" aria-label="歌曲歌词">
-			<header class="lyrics-heading">
-				<button type="button" title="收起歌词" @click="emit('togglePlaylist')">
-					<Icon name="tabler:music" /> 歌词
-				</button>
-				<span>{{ Math.max(0, lrcIndex + 1) }} / {{ lrcLines.length }}</span>
-			</header>
-			<BlogMusicLyrics
-				v-if="showLyrics"
-				key="lyrics"
-				class="stage-lyrics"
-				compact
+	<!-- 宽屏：歌单常驻；歌词另起一张同尺寸卡片 -->
+	<template v-if="wide">
+		<BlogMusicPlaylist class="stage-playlist" />
+		<Transition name="lyrics-panel">
+			<BlogMusicPanelLyrics
+				v-if="lyricsOpen"
+				class="panel-lyrics-card"
+				:class="{ reverse: props.dockRight }"
 				:lines="lrcLines"
-				:effects="effects"
 				:active-index="lrcIndex"
-				:word-index="wordIndex"
-				:hdr="hdrActive"
-				:effects-enabled="settings.effects"
-				:translate="settings.translate"
-				:emphasized="emphasizedWords"
-				:anchor="0.5"
+				:empty-hint="emptyHint"
 				@seek="musicStore.seekTo"
 			/>
-			<p v-else key="empty" class="lyric-empty">
-				{{ emptyHint }}
-			</p>
-		</section>
-	</Transition>
+		</Transition>
+	</template>
+
+	<!-- 窄屏：歌单 / 歌词 分段标签 -->
+	<template v-else>
+		<div class="panel-tabs" role="tablist" aria-label="播放列表与歌词">
+			<button
+				type="button"
+				role="tab"
+				class="panel-tab"
+				:class="{ active: !lyricsOpen }"
+				:aria-selected="!lyricsOpen"
+				@click="setTab(false)"
+			>
+				歌单
+			</button>
+			<button
+				type="button"
+				role="tab"
+				class="panel-tab"
+				:class="{ active: lyricsOpen }"
+				:aria-selected="lyricsOpen"
+				@click="setTab(true)"
+			>
+				歌词
+			</button>
+		</div>
+		<Transition name="panel-tab" mode="out-in">
+			<BlogMusicPlaylist v-if="!lyricsOpen" key="playlist" class="stage-playlist" />
+			<BlogMusicPanelLyrics
+				v-else
+				key="lyrics"
+				class="panel-lyrics-inline"
+				:lines="lrcLines"
+				:active-index="lrcIndex"
+				:empty-hint="emptyHint"
+				@seek="musicStore.seekTo"
+			/>
+		</Transition>
+	</template>
 </section>
 </template>
 
@@ -273,20 +280,18 @@ function toggleCapsuleLyric() {
 	inset-inline: var(--panel-inset-start, 0) var(--panel-inset-end, auto);
 	bottom: calc(100% + 0.75rem);
 	width: var(--panel-width);
-	height: min(34rem, calc(100vh - 10.5rem));
-	height: min(34rem, calc(100dvh - 10.5rem));
+	height: min(27.2rem, calc(100vh - 10.5rem));
+	height: min(27.2rem, calc(100dvh - 10.5rem));
 	border: 1px solid var(--c-border);
 	border-radius: var(--panel-radius);
 	box-shadow: var(--box-shadow-1), var(--box-shadow-3);
-	background-color: var(--c-bg-a80);
-	backdrop-filter: blur(1.1rem) saturate(1.15);
-
-	// 伸缩锚点由胶囊停靠方向决定：左下角（默认）/ 右下角（停靠右侧）
+	background-color: color-mix(in srgb, var(--c-bg) 88%, transparent);
+	backdrop-filter: blur(2.6rem) saturate(1.6);
 	transform-origin: var(--panel-origin, bottom left);
 	isolation: isolate;
 }
 
-/* ---------- 封面模糊底 ---------- */
+/* ---------- 封面模糊底 + 封面取色渐变 ---------- */
 
 .panel-backdrop {
 	position: absolute;
@@ -298,11 +303,13 @@ function toggleCapsuleLyric() {
 }
 
 .panel-backdrop-img {
-	opacity: 0.5;
-	width: 100%;
-	height: 100%;
-	transform: scale(1.35);
-	filter: blur(1.8rem) saturate(1.45);
+	position: absolute;
+	opacity: 0.55;
+	inset: -12%;
+	width: 124%;
+	height: 124%;
+	transform: scale(1.12);
+	filter: blur(2.4rem) saturate(1.6);
 	object-fit: cover;
 }
 
@@ -311,11 +318,16 @@ function toggleCapsuleLyric() {
 	inset: 0;
 	background:
 		linear-gradient(
+			155deg,
+			color-mix(in srgb, var(--cover-a, #4A6AB0) 46%, transparent) 0%,
+			color-mix(in srgb, var(--cover-b, #8A5FA8) 34%, transparent) 48%,
+			color-mix(in srgb, var(--c-bg) 56%, transparent) 100%
+		),
+		linear-gradient(
 			180deg,
-			var(--panel-veil, var(--c-bg-a50)) 0%,
-			var(--panel-veil, var(--c-bg-a50)) 42%,
-			var(--c-bg-a80) 78%,
-			var(--c-bg-a80) 100%
+			transparent 0%,
+			color-mix(in srgb, var(--c-bg) 38%, transparent) 70%,
+			color-mix(in srgb, var(--c-bg) 62%, transparent) 100%
 		);
 }
 
@@ -324,9 +336,9 @@ function toggleCapsuleLyric() {
 .panel-head {
 	display: flex;
 	align-items: flex-start;
-	gap: 0.6rem;
+	gap: 0.45rem;
 	position: relative;
-	padding: 0.85rem 0.7rem 0.5rem 0.9rem;
+	padding: 0.6rem 0.45rem 0.25rem 0.65rem;
 	z-index: 1;
 }
 
@@ -335,9 +347,9 @@ function toggleCapsuleLyric() {
 	flex-shrink: 0;
 	place-items: center;
 	overflow: hidden;
-	width: 3.2rem;
-	height: 3.2rem;
-	border-radius: 0.85rem;
+	width: 2.8rem;
+	height: 2.8rem;
+	border-radius: 0.8rem;
 	box-shadow: var(--box-shadow-1);
 	background-color: var(--c-bg-3);
 	color: var(--c-text-2);
@@ -349,21 +361,20 @@ function toggleCapsuleLyric() {
 	}
 
 	.iconify {
-		font-size: 1.4rem;
+		font-size: 1.3rem;
 	}
 }
 
 .now-meta {
 	flex: 1 1 auto;
 	min-width: 0;
-	padding-top: 0.12rem;
+	padding-top: 0.08rem;
 }
 
-// 歌名/歌手交给 <BlogMusicMarquee>：超长时缓慢横向滚动，不再省略号截断
 .now-name {
 	overflow: hidden;
 	min-width: 0;
-	font-size: 0.95rem;
+	font-size: 0.9rem;
 	font-weight: 650;
 	line-height: 1.3;
 	text-shadow: 0 1px 0.6rem var(--c-bg-a80);
@@ -375,14 +386,14 @@ function toggleCapsuleLyric() {
 	align-items: center;
 	gap: 0.2rem;
 	min-width: 0;
-	margin-top: 0.1rem;
+	margin-top: 0.08rem;
 }
 
 .now-artist {
 	flex: 1 1 auto;
 	overflow: hidden;
 	min-width: 0;
-	font-size: 0.76rem;
+	font-size: 0.72rem;
 	line-height: 1.45;
 	color: var(--c-text-2);
 }
@@ -392,16 +403,16 @@ function toggleCapsuleLyric() {
 	flex-shrink: 0;
 	align-items: center;
 	gap: 0;
-	margin-inline-end: -0.25rem;
+	margin-inline-end: -0.2rem;
 }
 
 .icon-btn {
 	display: grid;
 	place-items: center;
-	width: 1.85rem;
-	height: 1.85rem;
+	width: 1.55rem;
+	height: 1.7rem;
 	border-radius: 50%;
-	font-size: 0.95rem;
+	font-size: 0.9rem;
 	color: var(--c-text-2);
 	transition: color 0.18s, background-color 0.18s;
 	cursor: pointer;
@@ -422,58 +433,13 @@ function toggleCapsuleLyric() {
 	}
 }
 
-/* ---------- 中间区域 ---------- */
-
-.panel-stage {
-	display: flex;
-	flex: 1 1 auto;
-	flex-direction: column;
-	position: relative;
-	min-height: 0;
-	padding: 0.1rem 0.2rem 0;
-	z-index: 1;
-}
-
-.stage-playlist {
-	flex: 1 1 auto;
-	min-height: 0;
-}
-
-// 滚动歌词引擎：撑满中间区域，弹簧滚动需要确定高度
-.stage-lyrics {
-	flex: 1 1 auto;
-	min-height: 0;
-}
-
-.lyric-empty {
-	margin: auto;
-	padding: 1rem;
-	font-size: 0.82rem;
-	line-height: 1.6;
-	text-align: center;
-	color: var(--c-text-3);
-}
-
-/* 歌单视图与歌词视图切换的过渡 */
-
-.panel-view-enter-active,
-.panel-view-leave-active {
-	transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-.panel-view-enter-from,
-.panel-view-leave-to {
-	opacity: 0;
-	transform: translateY(-0.2rem);
-}
-
 /* ---------- 更多控制浮层 ---------- */
 
 .more-layer {
 	position: absolute;
-	inset-inline-end: 0.65rem;
-	top: 3.55rem;
-	width: min(12rem, calc(100% - 1.3rem));
+	inset-inline-end: 0.55rem;
+	top: 3.3rem;
+	width: min(12rem, calc(100% - 1.1rem));
 	z-index: 5;
 }
 
@@ -492,21 +458,33 @@ function toggleCapsuleLyric() {
 /* ---------- 播放控制 ---------- */
 
 .panel-controls {
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
+	align-items: center;
+	gap: 0.2rem;
+	position: relative;
+	padding: 0.2rem 0.5rem 0.4rem;
+	z-index: 1;
+}
+
+.mode-btn {
+	justify-self: start;
+}
+
+.panel-transport {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	position: relative;
-	padding: 0.25rem 0.75rem 0.45rem;
-	z-index: 1;
+	justify-content: center;
+	gap: 0.35rem;
 }
 
 .ctrl-btn {
 	display: grid;
 	place-items: center;
-	width: 2.2rem;
-	height: 2.2rem;
+	width: 2rem;
+	height: 2rem;
 	border-radius: 50%;
-	font-size: 1.15rem;
+	font-size: 1.08rem;
 	color: var(--c-text-2);
 	transition: color 0.18s, background-color 0.18s, transform 0.12s;
 	cursor: pointer;
@@ -532,12 +510,12 @@ function toggleCapsuleLyric() {
 }
 
 .play-btn {
-	width: 3rem;
-	height: 3rem;
+	width: 2.85rem;
+	height: 2.85rem;
 	border-radius: 50%;
 	box-shadow: var(--box-shadow-2);
 	background-color: var(--c-text-1);
-	font-size: 1.45rem;
+	font-size: 1.38rem;
 	color: var(--c-bg);
 
 	&:hover {
@@ -546,31 +524,20 @@ function toggleCapsuleLyric() {
 	}
 }
 
-/* ---------- 底部音量 ---------- */
+/* ---------- 音量（右侧小滑杆） ---------- */
 
 .volume-group {
 	display: flex;
-	flex: 1 1 auto;
 	align-items: center;
-	gap: 0.35rem;
+	justify-self: end;
+	gap: 0.12rem;
 	min-width: 0;
 }
 
-.volume-value {
-	flex-shrink: 0;
-	min-width: 2.2rem;
-	font-size: 0.7rem;
-	font-variant-numeric: tabular-nums;
-	text-align: end;
-	color: var(--c-text-3);
-}
-
-// 音量滑杆：轨道用主色蓝色按比例填充（--volume-p），滑块只在 hover/focus 时出现
 .volume-slider {
-	flex: 1 1 auto;
+	width: 2.9rem;
 	height: 0.9rem;
-	min-width: 3rem;
-	max-width: 8rem;
+	min-width: 0;
 	background: transparent;
 	appearance: none;
 	cursor: pointer;
@@ -641,10 +608,10 @@ function toggleCapsuleLyric() {
 	display: grid;
 	flex-shrink: 0;
 	place-items: center;
-	width: 2rem;
-	height: 2rem;
+	width: 1.75rem;
+	height: 1.75rem;
 	border-radius: 50%;
-	font-size: 1.05rem;
+	font-size: 0.98rem;
 	color: var(--c-text-2);
 	transition: color 0.18s, background-color 0.18s;
 	cursor: pointer;
@@ -658,173 +625,204 @@ function toggleCapsuleLyric() {
 		outline: 2px solid var(--c-primary-soft);
 		outline-offset: 1px;
 	}
+}
+
+/* ---------- 歌单 / 歌词 ---------- */
+
+.stage-playlist {
+	flex: 1 1 auto;
+	position: relative;
+	min-height: 0;
+	padding: 0 0.35rem 0.45rem;
+	z-index: 1;
+}
+
+/* 宽屏：歌词卡片与面板等宽等高、右（或左）侧展开 */
+@media (min-width: 46rem) {
+	.panel-lyrics-card {
+		position: absolute;
+		inset-block: -1px;
+		inset-inline-start: calc(100% + 0.55rem + 1px);
+		width: calc(100% + 2px);
+		border: 1px solid var(--c-border);
+		border-radius: var(--panel-radius);
+		box-shadow: var(--box-shadow-3);
+		background:
+			linear-gradient(
+				160deg,
+				color-mix(in srgb, var(--cover-a, #4A6AB0) 44%, var(--c-bg)) 0%,
+				color-mix(in srgb, var(--cover-b, #8A5FA8) 34%, var(--c-bg)) 52%,
+				var(--c-bg) 100%
+			);
+		backdrop-filter: blur(2.8rem) saturate(1.65);
+		z-index: 2;
+
+		&.reverse {
+			inset-inline: auto calc(100% + 0.55rem + 1px);
+		}
+	}
+}
+
+.lyrics-panel-enter-active,
+.lyrics-panel-leave-active {
+	transform-origin: left center;
+	transition: opacity 0.3s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lyrics-panel-enter-from,
+.lyrics-panel-leave-to {
+	opacity: 0;
+	transform: translateX(-1.1rem) scaleX(0.9);
+}
+
+.lyrics-panel-enter-to,
+.lyrics-panel-leave-from {
+	opacity: 1;
+	transform: none;
+}
+
+@media (min-width: 46rem) {
+	.lyrics-panel-card.reverse {
+		transform-origin: right center;
+	}
+
+	.lyrics-panel-enter-from.reverse,
+	.lyrics-panel-leave-to.reverse {
+		transform: translateX(1.1rem) scaleX(0.9);
+	}
+}
+
+.panel-lyrics-inline {
+	flex: 1 1 auto;
+	min-height: 0;
+	z-index: 1;
+}
+
+/* ---------- 窄屏分段标签 ---------- */
+
+.panel-tabs {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.2rem;
+	position: relative;
+	margin: 0.15rem 0.55rem 0.35rem;
+	padding: 0.18rem;
+	border-radius: 0.8rem;
+	background-color: color-mix(in srgb, var(--c-bg-3) 70%, transparent);
+	z-index: 1;
+}
+
+.panel-tab {
+	padding: 0.38rem 0.4rem;
+	border-radius: 0.62rem;
+	font-size: 0.78rem;
+	font-weight: 500;
+	color: var(--c-text-2);
+	transition: background-color 0.22s ease, color 0.22s ease;
+	cursor: pointer;
+
+	&:hover {
+		color: var(--c-text-1);
+	}
 
 	&.active {
+		box-shadow: var(--box-shadow-1);
 		background-color: var(--ld-bg-active);
 		color: var(--c-primary);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--c-primary-soft);
+		outline-offset: 1px;
+	}
+}
+
+.panel-tab-enter-active,
+.panel-tab-leave-active {
+	transition: opacity 0.16s ease, transform 0.2s ease;
+}
+
+.panel-tab-enter-from {
+	opacity: 0;
+	transform: translateY(0.25rem);
+}
+
+.panel-tab-leave-to {
+	opacity: 0;
+	transform: translateY(-0.2rem);
+}
+
+/* ---------- 窄屏 ---------- */
+
+@media (max-width: 45.999rem) {
+	.music-panel {
+		height: min(25.6rem, calc(100vh - 9.5rem));
+		height: min(25.6rem, calc(100dvh - 9.5rem));
+	}
+
+	.lyrics-toggle,
+	.immersive-btn {
+		display: none;
+	}
+
+	.panel-head {
+		padding: 0.65rem 0.5rem 0.3rem 0.7rem;
 	}
 }
 
 @media (max-width: $breakpoint-mobile) {
 	.music-panel {
-		height: min(32rem, calc(100vh - 9.5rem));
-		height: min(32rem, calc(100dvh - 9.5rem));
+		height: min(30rem, calc(100vh - 9rem));
+		height: min(30rem, calc(100dvh - 9rem));
 	}
 
 	.panel-head {
-		padding: 0.75rem 0.6rem 0.45rem 0.75rem;
-	}
-
-	.now-cover {
-		width: 2.8rem;
-		height: 2.8rem;
-		border-radius: 0.75rem;
-	}
-
-	.panel-stage {
-		padding-inline: 0.2rem;
-	}
-
-	.panel-controls {
-		padding-inline: 0.6rem;
-	}
-
-	.ctrl-btn {
-		width: 2rem;
-		height: 2rem;
-		font-size: 1.05rem;
-	}
-
-	.play-btn {
-		width: 2.7rem;
-		height: 2.7rem;
-	}
-
-	.more-layer {
-		inset-inline-end: 0.5rem;
-		top: 3.3rem;
-		width: min(12rem, calc(100% - 1rem));
-	}
-}
-
-@media (max-width: $breakpoint-phone) {
-	.panel-head {
-		gap: 0.45rem;
+		gap: 0.5rem;
 	}
 
 	.now-name {
-		font-size: 0.88rem;
+		font-size: 0.9rem;
 	}
 
 	.now-artist {
 		font-size: 0.72rem;
 	}
 
-	.icon-btn {
-		width: 1.72rem;
-		height: 1.72rem;
-		font-size: 0.9rem;
+	.panel-actions {
+		margin-inline-end: -0.3rem;
 	}
 
-	.panel-actions {
-		margin-inline-end: -0.35rem;
+	.more-layer {
+		inset-inline-end: 0.45rem;
+		top: 3.1rem;
+		width: min(12rem, calc(100% - 0.9rem));
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.panel-view-enter-active,
-	.panel-view-leave-active,
+	.lyrics-panel-enter-active,
+	.lyrics-panel-leave-active,
+	.panel-tab-enter-active,
+	.panel-tab-leave-active,
 	.popover-enter-active,
 	.popover-leave-active {
 		transition: opacity 0.2s;
 	}
 
-	.panel-view-enter-from,
-	.panel-view-leave-to,
+	.lyrics-panel-enter-from,
+	.lyrics-panel-leave-to,
+	.panel-tab-enter-from,
+	.panel-tab-leave-to,
 	.popover-enter-from,
 	.popover-leave-to {
 		transform: none;
 	}
 
-	.volume-slider {
+	.volume-slider,
+	.icon-btn,
+	.ctrl-btn,
+	.panel-tab {
 		transition: none;
-	}
-}
-
-.music-panel {
-	.panel-head {
-		gap: 0.35rem;
-		padding: 0.6rem 0.5rem 0.2rem;
-	}
-
-	.panel-actions {
-		gap: 0;
-	}
-
-	.icon-btn {
-		width: 1.65rem;
-		height: 1.85rem;
-	}
-
-	.panel-controls {
-		display: grid;
-		grid-template-columns: 1fr 1fr auto 1fr 2fr;
-		gap: 0.1rem;
-		padding: 0.25rem 0.55rem;
-	}
-
-	.volume-group {
-		gap: 0.15rem;
-	}
-
-	.volume-slider {
-		width: 100%;
-		min-width: 0;
-	}
-
-	.volume-value {
-		display: none;
-	}
-
-	.stage-playlist {
-		position: relative;
-		height: auto;
-		padding: 0 0.35rem 0.5rem;
-	}
-
-	.panel-stage {
-		padding: 0.35rem;
-	}
-}
-
-.lyrics-heading {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 0.55rem;
-	font-size: 0.8rem;
-
-	button {
-		color: inherit;
-		cursor: pointer;
-	}
-}
-
-@media (min-width: 46rem) {
-	.music-panel .panel-stage {
-		position: absolute;
-		inset-block: -1px;
-		inset-inline-start: calc(100% + 0.55rem);
-		width: 100%;
-		border: 1px solid var(--c-border);
-		border-radius: var(--panel-radius);
-		box-shadow: var(--box-shadow-3);
-		background: var(--ld-bg-card);
-		backdrop-filter: blur(1.2rem);
-
-		&.reverse {
-			inset-inline: auto calc(100% + 0.55rem);
-		}
 	}
 }
 </style>

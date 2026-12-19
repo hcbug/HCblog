@@ -23,6 +23,8 @@ export interface WordSeg {
 	text: string
 	start: number
 	dur: number
+	/** 该词的注音（自动生成的拼音 / 音标；TTML / 网易云罗马音走整行再分配） */
+	pron?: string
 }
 
 export interface LrcLine {

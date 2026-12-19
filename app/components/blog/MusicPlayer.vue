@@ -3,9 +3,9 @@
  * 全局音乐播放器（悬浮胶囊 + 展开面板），只是 useMusicStore() 的一层视图：
  * - 音频元素、歌单、歌词、时间、设置全部由 app/stores/music.ts 持有，
  *   与 /music 沉浸式页面共用同一个 audio，避免两个音源互相打架；
- * - 胶囊：旋转封面 + 卡拉OK歌词条 + 倒计时点 + 播放键，小胶囊形态（歌词条收起 / 窄屏）
+ * - 胶囊：旋转封面 + 卡拉OK歌词条 + 倒计时点 + 播放键，小胶囊形态（左栏折叠 / 窄屏）
  *   用封面外圈的圆环显示播放进度，底部细线淡出；
- * - 收起左侧栏后胶囊先向左滑出视口、再从右侧滑入停靠在右下角，左右侧栏都收起时强制收起歌词条变成小胶囊；
+ * - 收起左侧栏后胶囊先向左滑出视口、再从右侧滑入停靠在右下角，并折成小胶囊；
  * - 面板：交给 MusicPanel 渲染，内部再拆 MusicPlaylist / MusicMoreMenu；
  * - 高频进度直接绑 store.progress（约 4Hz），由 CSS 过渡补平；逐字填充交给 CSS 动画，不逐帧改 DOM。
  */
@@ -14,10 +14,9 @@
 const RING_CIRCUMFERENCE = 2 * Math.PI * 18
 
 const route = useRoute()
-const colorMode = useColorMode()
 const musicStore = useMusicStore()
 const layoutStore = useLayoutStore()
-const { sidebarCollapsed, asideCollapsed, collapseReady } = storeToRefs(layoutStore)
+const { sidebarCollapsed, collapseReady } = storeToRefs(layoutStore)
 
 const {
 	currentSong,
@@ -29,20 +28,13 @@ const {
 	status: playerStatus,
 } = storeToRefs(musicStore)
 
-// HDR 歌词：只在 HDR 屏幕 + 用户开启时生效，浅色胶囊用蓝色 HDR
-const hdrSupported = ref(false)
-const hdrActive = computed(() => settings.value.hdr && hdrSupported.value)
-const hdrStyle = computed(() => {
-	if (!hdrActive.value)
-		return {}
-	const color = colorMode.value === 'dark' ? '#ffffff' : '#4d8bff'
-	return { '--strip-hdr': hdrTextBackground(1015, color) }
-})
-
 // ---------- 面板 UI 状态（只属于视图，不进 store） ----------
 const expanded = ref(false)
 const moreOpen = ref(false)
-const playlistOpen = ref(import.meta.client && !window.matchMedia('(min-width: 46rem)').matches)
+
+/** 歌词栏与胶囊歌词条共用的唯一开关；宽屏默认展开，窄屏默认收在「歌单」标签 */
+const wideViewport = useMediaQuery('(min-width: 46rem)')
+const lyricsOpen = ref(true)
 
 const isMusicPage = computed(() => route.path === '/music')
 
@@ -55,9 +47,8 @@ const dockReady = ref(false)
 
 /** 左栏收起后，胶囊停靠到右侧栏底部；面板锚点同步翻到右下 */
 const docked = computed(() => sidebarCollapsed.value && capsuleWidth.value > 0)
-/** 左右栏都收起时强制隐藏歌词条，只留小胶囊（不受设置开关影响） */
-const stripForcedHidden = computed(() => sidebarCollapsed.value && asideCollapsed.value)
-const stripVisible = computed(() => settings.value.capsuleLyric && !stripForcedHidden.value)
+/** 胶囊只在左侧栏收起时折叠：展开歌词条跟着 lyricsOpen 走 */
+const stripVisible = computed(() => lyricsOpen.value && !sidebarCollapsed.value)
 
 // ---------- 两段式停靠动画：先朝离开的一侧滑出，换位后再从另一侧滑入 ----------
 
@@ -134,15 +125,19 @@ watchEffect(() => {
 	document.documentElement.classList.toggle('music-docked', posDocked.value && dockReady.value)
 })
 
+/** 跟随封面提取一组渐变色（面板 / 胶囊 / 歌词卡共用） */
+const palette = useCoverPalette(() => currentSong.value?.pic)
+
 /** 面板定位/缩放锚点随停靠方向翻转 */
 const rootStyle = computed(() => ({
-	...hdrStyle.value,
 	'--capsule-w': `${capsuleWidth.value}px`,
 	'--panel-origin': docked.value ? 'bottom right' : 'bottom left',
 	'--panel-inset-start': docked.value ? 'auto' : '0',
 	'--panel-inset-end': docked.value ? '0' : 'auto',
-	// 停靠到右侧栏上方时压暗纱罩，避免侧栏文字从面板里透出来
-	'--panel-veil': docked.value ? 'var(--c-bg-a80)' : 'var(--c-bg-a50)',
+	// 跟随封面取色，小窗与胶囊共用同一组渐变
+	'--cover-a': palette.value.a,
+	'--cover-b': palette.value.b,
+	'--cover-c': palette.value.c,
 }))
 
 // ---------- 胶囊状态 ----------
@@ -208,8 +203,8 @@ function closeMore() {
 	moreOpen.value = false
 }
 
-function togglePlaylist() {
-	playlistOpen.value = !playlistOpen.value
+function toggleLyrics() {
+	lyricsOpen.value = !lyricsOpen.value
 }
 
 // ---------- 胶囊歌词条：横向滚动跟随当前字 ----------
@@ -324,7 +319,8 @@ function onPointerDown(event: PointerEvent) {
 // ---------- 生命周期 ----------
 
 onMounted(() => {
-	hdrSupported.value = isHdrDisplay()
+	if (!wideViewport.value)
+		lyricsOpen.value = false
 	// /music 页面自己负责初始化，避免两边同时拉歌单
 	if (!isMusicPage.value)
 		void musicStore.init()
@@ -367,7 +363,6 @@ watch(() => route.fullPath, () => closePanel())
 		'dock-exit-right': dockPhase === 'exit' && !dockMovingTo,
 		'dock-enter-right': dockPhase === 'enter' && dockMovingTo,
 		'dock-enter-left': dockPhase === 'enter' && !dockMovingTo,
-		'hdr-on': hdrActive,
 		'lyric-hidden': !stripVisible,
 	}"
 	:style="rootStyle"
@@ -377,12 +372,13 @@ watch(() => route.fullPath, () => closePanel())
 		<BlogMusicPanel
 			v-if="expanded"
 			:more-open="moreOpen"
-			:playlist-open="playlistOpen"
+			:lyrics-open="lyricsOpen"
 			:dock-right="posDocked"
 			@close="closePanel"
 			@toggle-more="toggleMore"
 			@close-more="closeMore"
-			@toggle-playlist="togglePlaylist"
+			@toggle-lyrics="toggleLyrics"
+			@set-lyrics="lyricsOpen = $event"
 		/>
 	</Transition>
 
@@ -466,7 +462,7 @@ watch(() => route.fullPath, () => closePanel())
 @use "../../assets/css/music-effects";
 
 .music-player {
-	--panel-width: 21rem;
+	--panel-width: 16.8rem;
 	--capsule-size: 2.5rem;
 	--dock-right: calc(min(1rem, 5%) + 0.5rem);
 	--dock-lift: calc(min(2rem, 5%) + 3.5rem);
@@ -588,14 +584,20 @@ watch(() => route.fullPath, () => closePanel())
 	border: 1px solid var(--c-border);
 	border-radius: 2rem;
 	box-shadow: var(--box-shadow-1), var(--box-shadow-2);
-	background-color: var(--c-bg-a80);
-	backdrop-filter: blur(0.9rem) saturate(1.25);
+	background:
+		linear-gradient(
+			118deg,
+			color-mix(in srgb, var(--cover-a, #4A6AB0) 42%, var(--c-bg-a80)) 0%,
+			color-mix(in srgb, var(--cover-b, #8A5FA8) 36%, var(--c-bg-a80)) 55%,
+			var(--c-bg-a80) 100%
+		);
+	backdrop-filter: blur(1.7rem) saturate(1.55);
 }
 
 // 封面模糊底 + 主题色薄纱，让胶囊带一点封面的颜色又保证文字可读
 .capsule-art {
 	position: absolute;
-	opacity: 0.45;
+	opacity: 0.5;
 	inset: -30%;
 	background-position: center;
 	background-size: cover;
@@ -606,7 +608,13 @@ watch(() => route.fullPath, () => closePanel())
 .capsule-veil {
 	position: absolute;
 	inset: 0;
-	background: linear-gradient(100deg, var(--c-bg-a50), var(--c-bg-a80));
+	background:
+		linear-gradient(
+			112deg,
+			color-mix(in srgb, var(--cover-a, #4A6AB0) 30%, transparent) 0%,
+			color-mix(in srgb, var(--cover-b, #8A5FA8) 26%, transparent) 52%,
+			color-mix(in srgb, var(--c-bg) 38%, transparent) 100%
+		);
 	pointer-events: none;
 }
 
@@ -778,14 +786,13 @@ watch(() => route.fullPath, () => closePanel())
 		color: var(--c-primary);
 	}
 
-	// 正在唱的字：双层背景「主色填充 + 基础色」逐字推进；字形就是蒙版，
-	// HDR 填充层与文字严格对齐（不会像伪元素那样偏移）
+	// 正在唱的字：双层背景「主色填充 + 基础色」逐字推进；字形就是蒙版，不会像伪元素那样偏移
 	.strip-word.current {
 		/* stylelint-disable-next-line property-no-vendor-prefix */
 		-webkit-background-clip: text;
 		background-clip: text;
 		background-image:
-			linear-gradient(var(--c-primary), var(--c-primary)),
+			linear-gradient(100deg, #FFF 0%, #E8F1FF 34%, var(--c-primary) 82%),
 			linear-gradient(var(--strip-base), var(--strip-base));
 		background-repeat: no-repeat;
 		background-size: 0% 100%, 100% 100%;
@@ -793,13 +800,6 @@ watch(() => route.fullPath, () => closePanel())
 		animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
 		-webkit-text-fill-color: transparent;
 	}
-}
-
-// HDR 歌词：正在唱的字用亮光图片填充（只在 HDR 屏幕生效）
-.music-player.hdr-on .strip-word.current {
-	background-image:
-		var(--strip-hdr),
-		linear-gradient(var(--strip-base), var(--strip-base));
 }
 
 .strip-trans {
@@ -938,7 +938,7 @@ watch(() => route.fullPath, () => closePanel())
 
 @media (max-width: $breakpoint-widescreen) {
 	.music-player {
-		--panel-width: 20rem;
+		--panel-width: 16rem;
 	}
 
 	// 平板及以下：隐藏歌词条，胶囊只保留封面 + 倒计时 + 播放键

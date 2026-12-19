@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { isHdrDisplay } from '../../utils/hdr'
-
 const emit = defineEmits<{
 	close: []
 }>()
@@ -10,19 +8,12 @@ const { settings } = storeToRefs(musicStore)
 
 const rootEl = useTemplateRef<HTMLDivElement>('menu')
 
-// HDR 只在支持 HDR 的屏幕上才标记为可用；这里只做状态提示，开关本身始终可以切换
-const hdrSupported = ref(false)
-
 function toggleTranslate() {
 	musicStore.setSetting('translate', !settings.value.translate)
 }
 
 function toggleEffects() {
 	musicStore.setSetting('effects', !settings.value.effects)
-}
-
-function toggleHdr() {
-	musicStore.setSetting('hdr', !settings.value.hdr)
 }
 
 // 点击浮层外部收起（更多按钮自己负责开关，这里不抢它的点击）
@@ -38,8 +29,6 @@ function onPointerDown(event: PointerEvent) {
 }
 
 onMounted(() => {
-	// SSR 阶段没有 window，挂载后再检测 HDR 屏幕
-	hdrSupported.value = isHdrDisplay()
 	document.addEventListener('pointerdown', onPointerDown)
 })
 
@@ -79,16 +68,6 @@ onBeforeUnmount(() => {
 		>
 			<Icon name="tabler:sparkles" />
 		</button>
-		<button
-			class="menu-btn"
-			:class="{ active: settings.hdr && hdrSupported }"
-			:aria-pressed="settings.hdr"
-			aria-label="HDR 歌词"
-			:title="settings.hdr ? '关闭 HDR 歌词' : '开启 HDR 歌词'"
-			@click="toggleHdr"
-		>
-			<Icon name="tabler:brightness-half" />
-		</button>
 	</div>
 </div>
 </template>
@@ -110,7 +89,7 @@ onBeforeUnmount(() => {
 
 .menu-grid {
 	display: grid;
-	grid-template-columns: repeat(4, 1fr);
+	grid-template-columns: repeat(3, 1fr);
 	gap: 0.2rem;
 }
 

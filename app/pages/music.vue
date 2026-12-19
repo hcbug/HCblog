@@ -17,6 +17,10 @@ const toast = useToast()
 const requestUrl = useRequestURL()
 const isMobile = useMediaQuery('(max-width: 768px)')
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
+/** 封面 / MV 的「播放放大、暂停缩小」只跟随播放键点按；切歌瞬间的 playing 抖动不触发 */
+const coverPlaying = ref(false)
+let lastSongSwitchAt = 0
+let coverPlayTimer: ReturnType<typeof setTimeout> | undefined
 
 const { playing, currentSong, currentSec, lrcLines, lrcIndex, wordIndex, lyricStatus, effects, settings } = storeToRefs(music)
 
@@ -61,7 +65,6 @@ const needsGesture = ref(false)
 const audioFailed = ref(false)
 const coverVisible = ref(true)
 const playlistOpen = ref(false)
-const hdrSupported = ref(false)
 
 // 先按浅色渲染（与 SSR 一致），挂载后再读真实主题，避免水合类名不一致
 const isLight = ref(true)
@@ -445,7 +448,6 @@ useEventListener('keydown', onKeydown)
 onMounted(() => {
 	scrollLock.value = true
 	coverVisible.value = !isMobile.value
-	hdrSupported.value = isHdrDisplay()
 	isLight.value = colorMode.value !== 'dark'
 	boot()
 })
@@ -454,6 +456,7 @@ onBeforeUnmount(() => {
 	alive = false
 	clearGestureTimer()
 	clearTimeout(pushTimer)
+	clearTimeout(coverPlayTimer)
 	stopCommentRotation()
 	commentSeq++
 	resetMv()
@@ -473,6 +476,24 @@ watch(playing, (value) => {
 		return
 	if (music.duration > 0)
 		syncQuery(currentSong.value.id, currentSec.value)
+})
+
+// 点播放 / 暂停 → 封面与 MV 弹大 / 缩回；切歌瞬间的 playing 变化不参与
+watch(playing, (value) => {
+	const elapsed = Date.now() - lastSongSwitchAt
+	if (elapsed < 700) {
+		clearTimeout(coverPlayTimer)
+		coverPlayTimer = setTimeout(() => {
+			coverPlaying.value = value
+		}, 720 - elapsed)
+		return
+	}
+	clearTimeout(coverPlayTimer)
+	coverPlaying.value = value
+})
+
+watch(() => currentSong.value?.id, () => {
+	lastSongSwitchAt = Date.now()
 })
 
 // 元信息一旦加载出来，就不再提示「音频没准备好」
@@ -569,7 +590,7 @@ useIntervalFn(() => {
 					:artist="currentSong.artist"
 					:alias="currentSong.alias"
 					:pic="currentSong.pic"
-					:playing="playing"
+					:playing="coverPlaying"
 					:has-mv="!isMobile && !!currentSong.mvid"
 					:mv-src="mvCoverUrl"
 					:mv-on="mvOn"
@@ -589,7 +610,6 @@ useIntervalFn(() => {
 					:effects="effects"
 					:active-index="lrcIndex"
 					:word-index="wordIndex"
-					:hdr="settings.hdr && hdrSupported"
 					:effects-enabled="settings.effects"
 					:translate="settings.translate"
 					:status="lyricStatus"

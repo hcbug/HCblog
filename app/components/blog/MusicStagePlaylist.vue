@@ -43,7 +43,25 @@ const filteredSongs = computed(() => {
 })
 
 const closeBtn = useTemplateRef<HTMLButtonElement>('closeBtn')
+const listEl = useTemplateRef<HTMLDivElement>('playlistBody')
+const reducedMotion = usePreferredReducedMotion()
 let lastFocused: HTMLElement | null = null
+
+// 上一首 / 下一首：把新的当前曲平滑滚到列表中间（高亮另有进入动画）
+watch([() => store.currentSong?.id, libraryTab, query, () => props.open], async () => {
+	if (!props.open) {
+		return
+	}
+	await nextTick()
+	const el = listEl.value
+	const row = el?.querySelector<HTMLElement>('.song-item[aria-current="true"]')
+	if (el && row) {
+		el.scrollTo({
+			top: Math.max(0, row.offsetTop - (el.clientHeight - row.offsetHeight) / 2),
+			behavior: reducedMotion.value === 'reduce' ? 'auto' : 'smooth',
+		})
+	}
+}, { flush: 'post' })
 
 watch(() => props.open, async (open) => {
 	if (open) {
@@ -138,7 +156,7 @@ function pickSong(id: string) {
 			</label>
 			<small v-if="store.sleepDeadline">到 {{ new Date(store.sleepDeadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} 暂停</small>
 		</div>
-		<div v-if="songs.length || libraryTab !== 'all'" class="playlist-body scrollbar-hidden">
+		<div v-if="songs.length || libraryTab !== 'all'" ref="playlistBody" class="playlist-body scrollbar-hidden">
 			<button
 				v-for="row in filteredSongs"
 				:key="row.song.id"
@@ -377,10 +395,23 @@ function pickSong(id: string) {
 	&.current {
 		background: rgb(168 192 255 / 14%);
 		color: var(--stage-ink, #F7F8FF);
+		animation: stage-song-active 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 
 		.song-name {
 			color: var(--stage-accent, #A8C0FF);
 		}
+	}
+}
+
+@keyframes stage-song-active {
+	0% {
+		background: rgb(168 192 255 / 0%);
+		transform: translateY(0.25rem);
+	}
+
+	100% {
+		background: rgb(168 192 255 / 14%);
+		transform: none;
 	}
 }
 
@@ -578,6 +609,10 @@ function pickSong(id: string) {
 @media (prefers-reduced-motion: reduce) {
 	.song-eq i,
 	.song-mark {
+		animation: none;
+	}
+
+	.song-item.current {
 		animation: none;
 	}
 

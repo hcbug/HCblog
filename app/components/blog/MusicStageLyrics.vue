@@ -12,14 +12,12 @@ const props = withDefaults(defineProps<{
 	effects: LyricEffect[]
 	activeIndex: number
 	wordIndex: number
-	hdr?: boolean
 	effectsEnabled?: boolean
 	translate?: boolean
 	status?: LyricStatus
 	hasSong?: boolean
 	anchor?: number
 }>(), {
-	hdr: false,
 	effectsEnabled: true,
 	translate: true,
 	status: 'idle',
@@ -76,7 +74,6 @@ const skeletonWidths = [58, 84, 46, 72, 64, 88, 52, 38]
 			:effects="effects"
 			:active-index="activeIndex"
 			:word-index="wordIndex"
-			:hdr="hdr"
 			:effects-enabled="effectsEnabled"
 			:translate="translate"
 			:emphasized="emphasizedWords"

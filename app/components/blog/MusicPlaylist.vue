@@ -4,6 +4,7 @@
  */
 const musicStore = useMusicStore()
 const { songs, currentIdx, playing, status } = storeToRefs(musicStore)
+const reducedMotion = usePreferredReducedMotion()
 const query = ref('')
 const list = useTemplateRef<HTMLUListElement>('list')
 const rows = computed(() => {
@@ -12,18 +13,36 @@ const rows = computed(() => {
 		!key || [song.name, song.artist, song.album, song.alias].some(value => value?.toLowerCase().includes(key)))
 })
 
-function locate() {
+function locate(smooth = false) {
 	const el = list.value
 	const row = el?.querySelector<HTMLElement>('[aria-current="true"]')
-	if (el && row)
-		el.scrollTop = row.offsetTop - (el.clientHeight - row.offsetHeight) / 2
+	if (el && row) {
+		el.scrollTo({
+			top: Math.max(0, row.offsetTop - (el.clientHeight - row.offsetHeight) / 2),
+			behavior: smooth && reducedMotion.value !== 'reduce' ? 'smooth' : 'auto',
+		})
+	}
 }
+
+let shownIdx = -1
 watch([currentIdx, list, query], () => {
-	if (!query.value)
-		locate()
-	else if (list.value)
-		list.value.scrollTop = 0
+	if (query.value) {
+		if (list.value)
+			list.value.scrollTop = 0
+		shownIdx = currentIdx.value
+		return
+	}
+	// 上一首 / 下一首切换时平滑滚到新的当前曲，并播放高亮进入动画
+	locate(shownIdx >= 0 && shownIdx !== currentIdx.value)
+	shownIdx = currentIdx.value
 }, { flush: 'post' })
+
+onMounted(() => {
+	nextTick(() => {
+		shownIdx = currentIdx.value
+		locate(false)
+	})
+})
 </script>
 
 <template>
@@ -162,6 +181,7 @@ watch([currentIdx, list, query], () => {
 	&.active {
 		background-color: var(--ld-bg-active);
 		color: var(--c-primary);
+		animation: song-row-active 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 	}
 }
 
@@ -206,6 +226,18 @@ watch([currentIdx, list, query], () => {
 	}
 }
 
+@keyframes song-row-active {
+	0% {
+		background-color: transparent;
+		transform: translateY(0.2rem);
+	}
+
+	100% {
+		background-color: var(--ld-bg-active);
+		transform: none;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.list-state .spinner {
 		animation: none;
@@ -214,6 +246,10 @@ watch([currentIdx, list, query], () => {
 	.song-row,
 	.retry-btn {
 		transition: none;
+	}
+
+	.song-row.active {
+		animation: none;
 	}
 }
 
@@ -234,13 +270,24 @@ watch([currentIdx, list, query], () => {
 	border: 1px solid var(--c-border);
 	border-radius: 2rem;
 	background: var(--c-bg-soft);
+	transition: border-color 0.18s, box-shadow 0.18s;
+
+	&:focus-within {
+		border-color: color-mix(in srgb, var(--c-primary) 55%, transparent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-primary) 20%, transparent);
+	}
 
 	input {
 		width: 100%;
 		min-width: 0;
+		outline: none;
 		background: transparent;
 		font: inherit;
 		color: inherit;
+
+		&::placeholder {
+			color: var(--c-text-3);
+		}
 	}
 }
 
