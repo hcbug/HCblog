@@ -40,10 +40,6 @@ image: https://gitee.com/hcbug/picture1/raw/master/20261219094524650.webp
 
 8. 服务端：Nitro 路由 + TTL 内存缓存/负缓存；
 
-## 特色
-
-> 特色并不指只有本博客的音乐播放器才有的。
-
 ## 详情
 
 ### 歌曲
@@ -66,7 +62,7 @@ AI 判断歌曲点题句，决定歌词特效和前奏导语（用在沉浸页�
 
 **关键设计**：切页/开 `/music` 不重开一首歌——音频元素、进度、歌词、AI 结果都在同一个 Pinia store 里；悬浮播放器和沉浸页只是两套不同的 UI。
 
-[^zhu3]: 详见[《紫荆花盛开》](https://blog.hcbu.cn/music?id=1959528822).
+[^zhu3]: 详见[《紫荆花盛开》](https://blog.hcbu.cn/music?id=1959528822)
 
 ### 胶囊
 
@@ -118,7 +114,7 @@ caption: 沉浸页展示
 
 行级/词级双层特效 [^zhu4] ：
 
-[^zhu4]: 参见[歌词特效演示](https://blog.sfkm.me/page/effect-lyric-demo).
+[^zhu4]: 参见[歌词特效演示](https://blog.sfkm.me/page/effect-lyric-demo)
 
 | 效果 | 说明 |
 |---|---|
