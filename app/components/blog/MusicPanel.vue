@@ -273,6 +273,8 @@ function setTab(open: boolean) {
 .music-panel {
 	--panel-radius: 1.15rem;
 
+	/* 控制区按小窗实际宽度自适应（手机全宽时用大一号的触控尺寸） */
+	container-type: inline-size;
 	display: flex;
 	flex-direction: column;
 	position: absolute;
@@ -461,7 +463,7 @@ function setTab(open: boolean) {
 	display: grid;
 	grid-template-columns: 1fr auto 1fr;
 	align-items: center;
-	gap: 0.2rem;
+	gap: 0.15rem;
 	position: relative;
 	padding: 0.2rem 0.5rem 0.4rem;
 	z-index: 1;
@@ -475,16 +477,17 @@ function setTab(open: boolean) {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.35rem;
+	gap: 0.2rem;
 }
 
 .ctrl-btn {
 	display: grid;
+	flex-shrink: 0;
 	place-items: center;
-	width: 2rem;
-	height: 2rem;
+	width: 1.7rem;
+	height: 1.7rem;
 	border-radius: 50%;
-	font-size: 1.08rem;
+	font-size: 0.98rem;
 	color: var(--c-text-2);
 	transition: color 0.18s, background-color 0.18s, transform 0.12s;
 	cursor: pointer;
@@ -510,12 +513,12 @@ function setTab(open: boolean) {
 }
 
 .play-btn {
-	width: 2.85rem;
-	height: 2.85rem;
+	width: 2.45rem;
+	height: 2.45rem;
 	border-radius: 50%;
 	box-shadow: var(--box-shadow-2);
 	background-color: var(--c-text-1);
-	font-size: 1.38rem;
+	font-size: 1.24rem;
 	color: var(--c-bg);
 
 	&:hover {
@@ -530,12 +533,12 @@ function setTab(open: boolean) {
 	display: flex;
 	align-items: center;
 	justify-self: end;
-	gap: 0.12rem;
+	gap: 0.1rem;
 	min-width: 0;
 }
 
 .volume-slider {
-	width: 2.9rem;
+	width: 2.15rem;
 	height: 0.9rem;
 	min-width: 0;
 	background: transparent;
@@ -608,10 +611,10 @@ function setTab(open: boolean) {
 	display: grid;
 	flex-shrink: 0;
 	place-items: center;
-	width: 1.75rem;
-	height: 1.75rem;
+	width: 1.45rem;
+	height: 1.45rem;
 	border-radius: 50%;
-	font-size: 0.98rem;
+	font-size: 0.92rem;
 	color: var(--c-text-2);
 	transition: color 0.18s, background-color 0.18s;
 	cursor: pointer;
@@ -760,8 +763,8 @@ function setTab(open: boolean) {
 		height: min(25.6rem, calc(100dvh - 9.5rem));
 	}
 
-	.lyrics-toggle,
-	.immersive-btn {
+	// 小屏幕用「歌单 / 歌词」标签切换，隐藏重复的歌词开关；但保留进入沉浸页的全屏入口
+	.lyrics-toggle {
 		display: none;
 	}
 
@@ -796,6 +799,39 @@ function setTab(open: boolean) {
 		inset-inline-end: 0.45rem;
 		top: 3.1rem;
 		width: min(12rem, calc(100% - 0.9rem));
+	}
+}
+
+/* 小窗本身够宽时（手机全宽）换回更好点按的大号控件；按容器宽度而不是视口判断 */
+@container (min-width: 320px) {
+	.panel-transport {
+		gap: 0.35rem;
+	}
+
+	.ctrl-btn {
+		width: 2rem;
+		height: 2rem;
+		font-size: 1.08rem;
+	}
+
+	.play-btn {
+		width: 2.85rem;
+		height: 2.85rem;
+		font-size: 1.38rem;
+	}
+
+	.volume-group {
+		gap: 0.12rem;
+	}
+
+	.tool-btn {
+		width: 1.75rem;
+		height: 1.75rem;
+		font-size: 0.98rem;
+	}
+
+	.volume-slider {
+		width: 2.9rem;
 	}
 }
 

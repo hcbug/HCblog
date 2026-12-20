@@ -95,37 +95,6 @@ export const useMusicStore = defineStore('music', () => {
 	const appConfig = useAppConfig()
 	const config = appConfig.music
 
-	const favorites = ref<Song[]>([])
-	const recentSongs = ref<Song[]>([])
-	function persistLibrary() {
-		try {
-			localStorage.setItem('music-player.library', JSON.stringify({ favorites: favorites.value, recent: recentSongs.value }))
-		}
-		catch {}
-	}
-	function toggleFavorite(song: Song) {
-		favorites.value = favorites.value.some(x => x.id === song.id) ? favorites.value.filter(x => x.id !== song.id) : [song, ...favorites.value].slice(0, 300)
-		persistLibrary()
-	}
-	function clearRecentSongs() {
-		recentSongs.value = []
-		persistLibrary()
-	}
-	function rememberSong(song: Song) {
-		recentSongs.value = [song, ...recentSongs.value.filter(x => x.id !== song.id)].slice(0, 50)
-		persistLibrary()
-	}
-	function restoreLibrary() {
-		try {
-			const data = JSON.parse(localStorage.getItem('music-player.library') || '{}')
-			const valid = (x: Song) => x && typeof x.id === 'string' && typeof x.name === 'string' && typeof x.artist === 'string'
-			if (Array.isArray(data.favorites))
-				favorites.value = data.favorites.filter(valid).slice(0, 300)
-			if (Array.isArray(data.recent))
-				recentSongs.value = data.recent.filter(valid).slice(0, 50)
-		}
-		catch {}
-	}
 	const sleepDeadline = ref(0)
 	let sleepTimer: ReturnType<typeof setTimeout> | undefined
 	function setSleepTimer(minutes: number) {
@@ -249,8 +218,6 @@ export const useMusicStore = defineStore('music', () => {
 			if ('mediaSession' in navigator)
 				navigator.mediaSession.playbackState = 'playing'
 			playing.value = true
-			if (currentSong.value)
-				rememberSong(currentSong.value)
 			startFrame()
 		})
 		el.addEventListener('pause', () => {
@@ -550,7 +517,8 @@ export const useMusicStore = defineStore('music', () => {
 	/** AMLL TTML 逐字歌词：命中则优先升级为逐字 + 对唱/背景人声 */
 	async function fetchTtml(id: string): Promise<string | null> {
 		try {
-			return await $fetch<string>(`/api/ttml?id=${id}`, { timeout: 9000 })
+		// 服务端会依次尝试 AMLL 的多个镜像，慢的时候要十几秒；客户端别太早放弃
+			return await $fetch<string>(`/api/ttml?id=${id}`, { timeout: 20_000 })
 		}
 		catch {
 			return null
@@ -858,7 +826,7 @@ export const useMusicStore = defineStore('music', () => {
 			const ttml = await fetchTtml(song.id)
 			if (seq !== lrcFetchSeq)
 				return
-			const parsed = ttml ? parseTtml(ttml) : null
+			const parsed = ttml ? parseTtml(ttml, song.name) : null
 			if (parsed && parsed.lines.length > 0) {
 				// TTML 自带音译/翻译；缺失的翻译再拿平台 tlyric 兜底
 				const upgraded = attachSidecars(parsed.lines, payload?.tlyric, payload?.romalrc)
@@ -903,8 +871,6 @@ export const useMusicStore = defineStore('music', () => {
 	// ---------- 播放控制 ----------
 
 	function selectSong(song: Song, autoplay = true, startAt = 0) {
-		if (autoplay)
-			rememberSong(song)
 		const el = ensureAudio()
 		keepPlaying = autoplay
 		playing.value = false
@@ -1154,7 +1120,6 @@ export const useMusicStore = defineStore('music', () => {
 		if (initialized || typeof window === 'undefined')
 			return
 		initialized = true
-		restoreLibrary()
 		restoreStoredSettings()
 		ensureAudio()
 		window.addEventListener('pagehide', persistProgress)
@@ -1196,10 +1161,6 @@ export const useMusicStore = defineStore('music', () => {
 
 	return {
 		// state
-		favorites,
-		recentSongs,
-		toggleFavorite,
-		clearRecentSongs,
 		sleepDeadline,
 		setSleepTimer,
 		status,

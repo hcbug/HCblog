@@ -155,42 +155,6 @@ function openPlaylist() {
 					<Icon name="tabler:playlist" />
 				</button>
 			</div>
-
-			<div ref="tools" class="quick-pill" :class="{ expanded: moreOpen }" role="group" aria-label="播放器快捷开关">
-				<button
-					type="button"
-					class="quick-btn cover-toggle"
-					:class="{ active: props.coverVisible }"
-					:title="props.coverVisible ? '收起封面，专注歌词' : '显示封面'"
-					:aria-label="props.coverVisible ? '收起封面' : '显示封面'"
-					@click="emit('toggleCover')"
-				>
-					<Icon :name="props.coverVisible ? 'tabler:photo' : 'tabler:photo-off'" />
-				</button>
-				<button type="button" class="quick-btn" title="分享带进度的播放链接" aria-label="分享带进度的播放链接" @click="emit('share')">
-					<Icon name="tabler:link" />
-				</button>
-				<button
-					type="button"
-					class="quick-btn"
-					:class="{ active: settings.comments }"
-					:title="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
-					:aria-label="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
-					@click="toggleSetting('comments')"
-				>
-					<Icon name="tabler:message-2" />
-				</button>
-				<button
-					type="button"
-					class="quick-btn"
-					:class="{ active: settings.effects }"
-					:title="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
-					:aria-label="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
-					@click="toggleSetting('effects')"
-				>
-					<Icon name="tabler:sparkles" />
-				</button>
-			</div>
 		</div>
 
 		<div class="utility">
@@ -217,7 +181,7 @@ function openPlaylist() {
 				>
 			</div>
 
-			<div class="utility-actions">
+			<div class="utility-actions" :class="{ 'more-open': moreOpen }">
 				<button
 					type="button"
 					class="utility-btn"
@@ -261,6 +225,43 @@ function openPlaylist() {
 				<button ref="moreButton" class="utility-btn more-button" type="button" aria-label="更多播放设置" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
 					<Icon name="tabler:dots" />
 				</button>
+
+				<!-- 快捷开关浮层：挂在工具行右侧按钮上方，不会再压到进度条 -->
+				<div ref="tools" class="quick-pill" :class="{ expanded: moreOpen }" role="group" aria-label="播放器快捷开关">
+					<button
+						type="button"
+						class="quick-btn cover-toggle"
+						:class="{ active: props.coverVisible }"
+						:title="props.coverVisible ? '收起封面，专注歌词' : '显示封面'"
+						:aria-label="props.coverVisible ? '收起封面' : '显示封面'"
+						@click="emit('toggleCover')"
+					>
+						<Icon :name="props.coverVisible ? 'tabler:photo' : 'tabler:photo-off'" />
+					</button>
+					<button type="button" class="quick-btn" title="分享带进度的播放链接" aria-label="分享带进度的播放链接" @click="emit('share')">
+						<Icon name="tabler:link" />
+					</button>
+					<button
+						type="button"
+						class="quick-btn"
+						:class="{ active: settings.comments }"
+						:title="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
+						:aria-label="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
+						@click="toggleSetting('comments')"
+					>
+						<Icon name="tabler:message-2" />
+					</button>
+					<button
+						type="button"
+						class="quick-btn"
+						:class="{ active: settings.effects }"
+						:title="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
+						:aria-label="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
+						@click="toggleSetting('effects')"
+					>
+						<Icon name="tabler:sparkles" />
+					</button>
+				</div>
 			</div>
 		</div>
 	</div>
@@ -321,17 +322,31 @@ function openPlaylist() {
 	gap: 0.12rem;
 	position: absolute;
 	inset-inline-end: 0;
-	bottom: calc(100% + 0.4rem);
+	bottom: calc(100% + 0.55rem);
 	padding: 0.26rem;
 	border: 1px solid rgb(255 255 255 / 10%);
 	border-radius: 2rem;
 	box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 28%);
 	background: rgb(18 21 31 / 72%);
 	backdrop-filter: blur(0.8rem) saturate(1.15);
+	transform-origin: bottom right;
 	z-index: 6;
 
 	&.expanded {
 		display: flex;
+		animation: quick-pill-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+}
+
+@keyframes quick-pill-in {
+	from {
+		opacity: 0;
+		transform: translateY(0.35rem) scale(0.96);
+	}
+
+	to {
+		opacity: 1;
+		transform: none;
 	}
 }
 
@@ -460,6 +475,7 @@ function openPlaylist() {
 	display: flex;
 	align-items: center;
 	gap: 0.2rem;
+	position: relative;
 }
 
 .utility-btn {
@@ -650,6 +666,20 @@ function openPlaylist() {
 		.quick-btn:not(.cover-toggle) {
 			height: 2.4rem;
 			min-width: 2.4rem;
+		}
+	}
+
+	// 手机上不悬浮：展开时把工具行原地换成快捷开关，避免盖住上一行传输键
+	.utility-actions.more-open {
+		.utility-btn:not(.more-button),
+		a.utility-btn {
+			display: none;
+		}
+
+		.quick-pill {
+			position: static;
+			inset: auto;
+			animation: none;
 		}
 	}
 

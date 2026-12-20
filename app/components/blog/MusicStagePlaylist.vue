@@ -15,7 +15,6 @@ const store = useMusicStore()
 const { songs, playing, status } = storeToRefs(store)
 
 /** 搜索：歌名 / 别名 / 歌手 / 歌曲 id / 序号 */
-const libraryTab = ref('all')
 const query = ref('')
 const sleepMinutes = ref(0)
 function setSleep(event: Event) {
@@ -28,8 +27,7 @@ watch(() => store.sleepDeadline, (deadline) => {
 })
 const filteredSongs = computed(() => {
 	const keyword = query.value.trim().toLowerCase()
-	const source = libraryTab.value === 'favorites' ? store.favorites : libraryTab.value === 'recent' ? store.recentSongs : songs.value
-	const rows = source.map(song => ({ song, index: songs.value.findIndex(x => x.id === song.id) }))
+	const rows = songs.value.map(song => ({ song, index: songs.value.findIndex(x => x.id === song.id) }))
 	if (!keyword)
 		return rows
 	return rows.filter(({ song, index }) =>
@@ -48,7 +46,7 @@ const reducedMotion = usePreferredReducedMotion()
 let lastFocused: HTMLElement | null = null
 
 // 上一首 / 下一首：把新的当前曲平滑滚到列表中间（高亮另有进入动画）
-watch([() => store.currentSong?.id, libraryTab, query, () => props.open], async () => {
+watch([() => store.currentSong?.id, query, () => props.open], async () => {
 	if (!props.open) {
 		return
 	}
@@ -126,16 +124,6 @@ function pickSong(id: string) {
 			</button>
 		</header>
 
-		<BlogMusicLibraryTools />
-		<small class="library-note">收藏与最近播放仅保存在当前浏览器</small>
-		<nav class="library-tabs" aria-label="音乐资料库">
-			<button v-for="tab in [{ id: 'all', label: '全部歌曲' }, { id: 'favorites', label: '我的收藏' }, { id: 'recent', label: '最近播放' }]" :key="tab.id" type="button" :aria-pressed="libraryTab === tab.id" @click="libraryTab = tab.id">
-				{{ tab.label }}
-			</button>
-			<button v-if="libraryTab === 'recent'" type="button" @click="store.clearRecentSongs">
-				清空
-			</button>
-		</nav>
 		<label class="playlist-search">
 			<Icon name="tabler:search" aria-hidden="true" />
 			<input
@@ -156,7 +144,7 @@ function pickSong(id: string) {
 			</label>
 			<small v-if="store.sleepDeadline">到 {{ new Date(store.sleepDeadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} 暂停</small>
 		</div>
-		<div v-if="songs.length || libraryTab !== 'all'" ref="playlistBody" class="playlist-body scrollbar-hidden">
+		<div v-if="songs.length" ref="playlistBody" class="playlist-body scrollbar-hidden">
 			<button
 				v-for="row in filteredSongs"
 				:key="row.song.id"
@@ -182,7 +170,7 @@ function pickSong(id: string) {
 			</button>
 
 			<p v-if="!filteredSongs.length" class="search-empty">
-				{{ libraryTab === 'favorites' ? '还没有收藏歌曲，点击上方收藏按钮即可加入' : libraryTab === 'recent' ? '暂无播放记录' : '没有匹配的歌曲' }}
+				没有匹配的歌曲
 			</p>
 		</div>
 
@@ -201,26 +189,6 @@ function pickSong(id: string) {
 </template>
 
 <style lang="scss" scoped>
-.library-note {
-	padding: 0 1rem;
-	font-size: 0.7rem;
-	color: #AAA;
-}
-
-.library-tabs {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.5rem;
-	padding: 0.5rem 1rem;
-	color: #DDD;
-
-	button {
-		padding: 0.35rem;
-		border-radius: 0.4rem;
-	}
-	[aria-pressed="true"] { background: #FFFFFF20; }
-}
-
 .sleep-controls {
 	display: flex;
 	align-items: center;

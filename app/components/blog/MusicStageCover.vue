@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<{
 	mvOn?: boolean
 	/** 歌曲时间轴（页面按 ~250ms 刻度传入），用于把视频对齐到歌词 */
 	currentTime?: number
-	/** 歌曲总时长，MV 时长不同时按比例映射 */
+	/** 歌曲总时长（仅用于触发同步刷新；MV 按开头与歌曲对齐） */
 	duration?: number
 	/** 正在拉取 MV 地址 */
 	mvLoading?: boolean
@@ -48,36 +48,15 @@ const emit = defineEmits<{
 const videoEl = useTemplateRef<HTMLVideoElement>('cover-video')
 
 const music = useMusicStore()
-const videoDuration = ref(0)
 
-function onVideoReady() {
-	const el = videoEl.value
-	videoDuration.value = el && Number.isFinite(el.duration) ? el.duration : 0
-	syncVideo(true)
-}
-
-/**
- * 音画对齐（自动，不需要手动拖偏移）：
- * MV 通常比歌曲多出片头（厂牌 logo / 前奏），所以按「结尾对齐」——
- * 多出来的时长当作片头，videoTime = songTime + (mvDuration - songDuration)；
- * 两者时长差 < 1.2s 视为同一版本，直接从 0 对齐；MV 较短（被剪过）时按开头对齐。
- */
-const autoOffset = computed(() => {
-	const songDur = props.duration || 0
-	const mvDur = videoDuration.value
-	if (songDur <= 1 || mvDur <= 1)
-		return 0
-	const diff = mvDur - songDur
-	return diff > 1.2 ? diff : 0
-})
-
+/** 音画对齐按开头：视频时间 = 歌曲时间（不再按时长差自动偏移） */
 function syncVideo(force = false) {
 	const el = videoEl.value
 	if (!el || !props.mvOn)
 		return
 	if (!Number.isFinite(el.duration) || el.duration <= 0)
 		return
-	const time = music.getCurrentTime() + autoOffset.value
+	const time = music.getCurrentTime()
 	const target = Math.max(0, Math.min(time, el.duration - 0.06))
 	const drift = target - el.currentTime
 	if (!el.seeking && (force || Math.abs(drift) > (props.playing ? 0.25 : 0.035)))
@@ -99,7 +78,7 @@ function syncVideo(force = false) {
 }
 
 watch(
-	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration, autoOffset],
+	[() => props.mvOn, () => props.currentTime, () => props.playing, () => props.duration],
 	() => syncVideo(),
 	{ flush: 'post' },
 )
@@ -138,7 +117,7 @@ watch(() => props.mvOn, async (on) => {
 			playsinline
 			preload="auto"
 			disablepictureinpicture
-			@loadedmetadata="onVideoReady"
+			@loadedmetadata="syncVideo(true)"
 			@canplay="syncVideo()"
 		/>
 		<span class="cover-gloss" aria-hidden="true" />

@@ -246,12 +246,12 @@ function applyStripScroll(wordIndex: number) {
 	const overflow = lineEl.scrollWidth - boxWidth
 	const overscroll = Math.min(boxWidth * 0.2, 40)
 	if (overflow <= 1) {
-		lineEl.style.transform = ''
+		lineEl.style.setProperty('--strip-x', '0px')
 	}
 	else {
 		const anchor = boxWidth * 0.32
 		const target = Math.max(0, Math.min(overflow + overscroll, currentWord.offsetLeft + currentWord.offsetWidth / 2 - anchor))
-		lineEl.style.transform = `translateX(${-target}px)`
+		lineEl.style.setProperty('--strip-x', `${-target}px`)
 	}
 	applyTransScroll(box)
 }
@@ -262,7 +262,7 @@ watch([() => musicStore.lrcIndex, () => musicStore.wordIndex], ([lineIndex, word
 		return
 	if (lineIndex !== prevStripLine) {
 		prevStripLine = lineIndex
-		lineEl.style.transform = ''
+		lineEl.style.setProperty('--strip-x', '0px')
 		if (stripTrans.value)
 			stripTrans.value.style.transform = ''
 		// 等新一行渲染完成后再测量位置
@@ -761,6 +761,8 @@ watch(() => route.fullPath, () => closePanel())
 
 .strip-line {
 	--strip-base: var(--c-text-1);
+	--line-scale: 1;
+	--strip-x: 0px;
 
 	display: block;
 	position: relative;
@@ -770,7 +772,11 @@ watch(() => route.fullPath, () => closePanel())
 	line-height: 1.55;
 	white-space: nowrap;
 	color: var(--c-text-1);
+	transform: translateX(var(--strip-x, 0)) scale(var(--line-scale, 1));
+	transform-origin: left center;
 	transition: transform 0.45s cubic-bezier(0.33, 1, 0.68, 1);
+	isolation: isolate;
+	z-index: 0;
 
 	.lyric-anim, .strip-word {
 		display: inline-block;
@@ -778,6 +784,7 @@ watch(() => route.fullPath, () => closePanel())
 	}
 
 	.strip-word {
+		white-space: pre;
 		transition: color 0.2s;
 	}
 

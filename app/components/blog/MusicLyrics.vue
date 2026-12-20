@@ -225,6 +225,10 @@ let lastApplied = 0
 /** 用户手动滚动后让出控制权的时间戳 */
 let manualUntil = 0
 let manualTimer: ReturnType<typeof setTimeout> | undefined
+/** 最近一次程序写入 scrollTop 的时间：滚动事件异步到达，用它区分用户滚动 */
+let lastWriteAt = 0
+/** 触摸起点：只有真正纵向拖动才算用户滚动，轻点歌词不会让自动跟随暂停 */
+let touchStartY: number | null = null
 
 function lineEl(index: number): HTMLElement | null {
 	return trackEl.value?.querySelector<HTMLElement>(`.lyric-line[data-line="${index}"]`) ?? null
@@ -265,6 +269,7 @@ function applyFrame(now: number) {
 	root.scrollTop = spring.value
 	lastApplied = root.scrollTop
 	applying = false
+	lastWriteAt = performance.now()
 	if (!moving) {
 		cancelAnimationFrame(frame)
 		frame = 0
@@ -284,6 +289,7 @@ function follow(instant = false) {
 			root.scrollTop = target
 			lastApplied = root.scrollTop
 			applying = false
+			lastWriteAt = performance.now()
 		}
 		return
 	}
@@ -305,26 +311,34 @@ function releaseFollow() {
 	}, 3080)
 }
 
-function onTouchMove() {
-	releaseFollow()
+function onTouchStart(event: TouchEvent) {
+	touchStartY = event.touches[0]?.clientY ?? null
+}
+
+function onTouchMove(event: TouchEvent) {
+	const y = event.touches[0]?.clientY
+	if (touchStartY == null || y == null)
+		return
+	if (Math.abs(y - touchStartY) > 8)
+		releaseFollow()
 }
 
 /** 只有「滚动位置和弹簧目标对不上」才算用户滚动，避免程序滚动被误判 */
 function onScroll() {
-	if (applying)
+	if (applying || performance.now() - lastWriteAt < 140)
 		return
 	const root = rootEl.value
 	if (!root)
 		return
-	if (Math.abs(root.scrollTop - lastApplied) <= 6)
+	if (Math.abs(root.scrollTop - lastApplied) <= 8)
 		return
 	spring.snap(root.scrollTop)
 	releaseFollow()
 }
 
 watch(() => props.activeIndex, () => {
-	clearTimeout(manualTimer)
 	if (performance.now() >= manualUntil) {
+		clearTimeout(manualTimer)
 		manualUntil = 0
 		freeScroll.value = false
 		follow()
@@ -340,6 +354,7 @@ watch(() => props.lines, () => {
 		applying = true
 		root.scrollTop = 0
 		applying = false
+		lastWriteAt = performance.now()
 	}
 	retargetAfterLines()
 }, { flush: 'post' })
@@ -356,6 +371,7 @@ function retargetAfterLines() {
 }
 
 function onLineClick(time: number) {
+	clearTimeout(manualTimer)
 	manualUntil = 0
 	freeScroll.value = false
 	emit('seek', time)
@@ -367,6 +383,8 @@ let trackResizeObserver: ResizeObserver | undefined
 
 onMounted(() => {
 	follow(true)
+	// 标签切换 / 小窗重开时，首帧布局可能还没稳定：下一帧再锁一次当前句
+	requestAnimationFrame(() => follow(true))
 	resizeObserver = new ResizeObserver(() => follow(true))
 	if (rootEl.value)
 		resizeObserver.observe(rootEl.value)
@@ -380,7 +398,7 @@ onMounted(() => {
 	if (typeof window !== 'undefined' && 'fonts' in document)
 		document.fonts.ready.then(() => follow(true)).catch(() => {})
 	useEventListener(rootEl.value, 'wheel', releaseFollow, { passive: true })
-	useEventListener(rootEl.value, 'touchstart', releaseFollow, { passive: true })
+	useEventListener(rootEl.value, 'touchstart', onTouchStart, { passive: true })
 	useEventListener(rootEl.value, 'touchmove', onTouchMove, { passive: true })
 	useEventListener(rootEl.value, 'scroll', onScroll, { passive: true })
 })
@@ -504,6 +522,7 @@ onBeforeUnmount(() => {
 
 	position: relative;
 	overflow: hidden auto;
+	overflow-anchor: none;
 	height: 100%;
 	mask-image: linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
 	overscroll-behavior: contain;
@@ -966,10 +985,15 @@ onBeforeUnmount(() => {
 	}
 
 	border-radius: 0.8rem;
-
-	// 小窗的底是一张被磨砂的封面，颜色偏亮；压一层暗纱保证歌词读得清
-	background: linear-gradient(180deg, rgb(8 10 18 / 48%) 0%, rgb(8 10 18 / 18%) 60%, rgb(8 10 18 / 42%) 100%);
 	mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+
+	// 小窗跟随所在卡片与主题的底色（深色主题白字、浅色主题深字）；
+	// 正在唱的字也从主题前景色渐变到主色，避免浅色主题里白字消失在浅底上
+	.lyric-word.current {
+		background-image:
+			linear-gradient(100deg, var(--c-text-1) 0%, var(--c-primary) 82%),
+			linear-gradient(var(--word-base), var(--word-base));
+	}
 
 	.lyric-line {
 		--line-opacity: 0.5;

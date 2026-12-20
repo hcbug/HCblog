@@ -87,7 +87,6 @@ function onUnlocked(full: ContentCollectionItem) {
 		/>
 
 		<PostFooter v-bind="post" />
-		<PostRelated :path="post.path" :tags="post.tags" :categories="post.categories" />
 		<PostSurround />
 	</template>
 

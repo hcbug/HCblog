@@ -83,19 +83,53 @@ function readAgents(doc: Document): { agents: AgentDecl[], artistNames: string[]
 		if (localAttr(meta, 'key') === 'artists') {
 			const value = (localAttr(meta, 'value') ?? '').split(/[,，、/]/).map(item => item.trim()).filter(Boolean)
 			artistNames.push(...value)
-			break
 		}
 	}
 	return { agents, artistNames }
 }
 
-/** 按声明顺序给独唱声部分配歌手名（v1→第 1 位艺人，v2→第 2 位…） */
-function assignNames(agents: AgentDecl[], artistNames: string[]): AgentDecl[] {
+/**
+ * 网易云 / AMLL 的 artists 顺序通常是「制作人/创作者在前、演唱者在后」，
+ * 而 TTML 的 ttm:agent 是「按实际演唱声部」声明的。直接把两者按顺序一一对应
+ * 会把 ChiliChill（作者）当成洛天依（演唱）——
+ * 所以优先把「歌曲标题里点名的艺人 / 虚拟歌手」排到前面，再分配给未命名声部。
+ */
+const VIRTUAL_SINGER_RE = /洛天依|言和|乐正绫|乐正龙牙|徵羽摩柯|墨清弦|星尘|心华|海伊|赤羽|诗岸|苍穹|永夜|初音未来|初音ミク|Hatsune\s*Miku|镜音|鏡音|巡音|重音テト|重音Teto|Kasane\s*Teto|歌愛ユキ|歌爱雪|可不|KAFU|星界|裏命|花譜|GUMI|flower|結月ゆかり|紲星あかり|弦巻マキ|音街ウナ|ずんだもん|東北ずん子|東北きりたん|東北イタコ|波音リツ|桃音モモ|弱音ハク|亞北ネル|足立レイ|琴葉茜|琴葉葵|さとうささら|ついなちゃん|小春六花|夏色花梨|花隈千冬|MEIKO|KAITO/i
+
+/** 去掉虚拟歌手网易云账号名里的 Official / 官方 后缀：洛天依Official → 洛天依 */
+function cleanSingerName(name: string): string {
+	return VIRTUAL_SINGER_RE.test(name) ? name.replace(/\s*(?:Official|官方)$/i, '').trim() || name : name
+}
+
+/** 把更像演唱者的艺人排到前面（保持原相对顺序） */
+function orderArtistNames(artistNames: string[], title: string): string[] {
+	const lowerTitle = title.toLowerCase()
+	return artistNames
+		.map((name, index) => {
+			const core = cleanSingerName(name)
+			const namedInTitle = core.length >= 2 && lowerTitle.includes(core.toLowerCase())
+			return { name, index, featured: namedInTitle || VIRTUAL_SINGER_RE.test(name) }
+		})
+		.sort((a, b) => Number(b.featured) - Number(a.featured) || a.index - b.index)
+		.map(item => cleanSingerName(item.name))
+}
+
+/** 给未命名的独唱声部分配歌手名（v1→第 1 位演唱者，v2→第 2 位…） */
+function assignNames(agents: AgentDecl[], artistNames: string[], title = ''): AgentDecl[] {
+	const ordered = orderArtistNames(artistNames, title)
+	const virtualSingers = ordered.filter(name => VIRTUAL_SINGER_RE.test(name))
+	// 虚拟歌手曲目：网易云/AMLL 常把「创作者」和「虚拟歌手」并列在 artists 里，
+	// TTML 却只声明一个/几个未命名声部（例如《人是猫》张卡斯/洛天依、《バケモノの唄》Shino/初音ミク）。
+	// 只有一个虚拟歌手时，实际演唱者就是 TA，不要把创作者当成歌手。
+	if (virtualSingers.length === 1 && ordered.length > 1) {
+		const vocalist = cleanSingerName(virtualSingers[0]!)
+		return agents.map(agent => (agent.name || agent.type === 'group') ? agent : { ...agent, name: vocalist })
+	}
 	let soloIndex = 0
 	return agents.map((agent) => {
 		if (agent.name || agent.type === 'group')
 			return agent
-		const name = artistNames[soloIndex]
+		const name = ordered[soloIndex]
 		soloIndex++
 		return name ? { ...agent, name } : agent
 	})
@@ -105,9 +139,9 @@ function isConventionalGroupId(id: string): boolean {
 	return /^v[12]000$/i.test(id)
 }
 
-function buildSingers(doc: Document): { byId: Map<string, SingerInfo>, order: string[] } {
+function buildSingers(doc: Document, title = ''): { byId: Map<string, SingerInfo>, order: string[] } {
 	const { agents, artistNames } = readAgents(doc)
-	const named = assignNames(agents, artistNames)
+	const named = assignNames(agents, artistNames, title)
 
 	// 声部对齐：第一个 person 主唱，后续 other 对唱；group 合唱居中
 	const solos = named.filter(agent => agent.type !== 'group')
@@ -248,14 +282,14 @@ function resolveAgent(agentAttr: string | null, byId: Map<string, SingerInfo>): 
  * 解析 TTML 文本为 LrcLine[]。
  * 背景人声拆成独立行（background=true），bgOwnerTime 指向所属主唱行。
  */
-export function parseTtml(text: string): TtmlParseResult | null {
+export function parseTtml(text: string, title = ''): TtmlParseResult | null {
 	if (typeof DOMParser === 'undefined')
 		return null
 	const doc = new DOMParser().parseFromString(text, 'application/xml')
 	if (doc.getElementsByTagName('parsererror').length > 0 || (doc.documentElement.localName ?? '').split(':').pop() !== 'tt')
 		return null
 
-	const { byId, order } = buildSingers(doc)
+	const { byId, order } = buildSingers(doc, title)
 	const lines: LrcLine[] = []
 
 	for (const p of childElements(doc.documentElement, 'p')) {

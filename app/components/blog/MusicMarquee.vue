@@ -28,7 +28,9 @@ function measure() {
 	const textNode = textEl.value
 	if (!root || !textNode)
 		return
-	const textWidth = textNode.getBoundingClientRect().width
+	// 用布局宽度（offsetWidth）而不是 getBoundingClientRect：
+	// 小窗打开时带 scale 入场动画，再打开时 rect 会量到缩小后的宽度，导致误判为「不需要滚动」。
+	const textWidth = textNode.offsetWidth
 	scrolling.value = textWidth > root.clientWidth + 1
 	distance = textWidth + props.gap
 	duration.value = Math.max(8, Math.round(distance / Math.max(8, props.speed)))
@@ -43,9 +45,12 @@ let resizeObserver: ResizeObserver | undefined
 
 onMounted(() => {
 	measure()
+	requestAnimationFrame(() => measure())
 	resizeObserver = new ResizeObserver(() => measure())
 	if (rootEl.value)
 		resizeObserver.observe(rootEl.value)
+	if (textEl.value)
+		resizeObserver.observe(textEl.value)
 	if (typeof document !== 'undefined' && 'fonts' in document)
 		document.fonts.ready.then(() => measure()).catch(() => {})
 })
