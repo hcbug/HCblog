@@ -13,15 +13,19 @@ const props = withDefaults(defineProps<{
 	audioFailed?: boolean
 	/** 封面是否展开（控制条上的封面开关用） */
 	coverVisible?: boolean
+	/** 歌词是否展开（控制条上的歌词开关用） */
+	lyricsVisible?: boolean
 }>(), {
 	needsGesture: false,
 	audioFailed: false,
 	coverVisible: true,
+	lyricsVisible: true,
 })
 
 const emit = defineEmits<{
 	openPlaylist: []
 	toggleCover: []
+	toggleLyrics: []
 	share: []
 }>()
 
@@ -190,7 +194,7 @@ function openPlaylist() {
 					:aria-label="settings.phonetic ? '隐藏注音' : '显示注音'"
 					@click="toggleSetting('phonetic')"
 				>
-					<Icon name="tabler:world" />
+					<Icon name="tabler:abc" />
 				</button>
 				<button
 					type="button"
@@ -226,42 +230,55 @@ function openPlaylist() {
 					<Icon name="tabler:dots" />
 				</button>
 
-				<!-- 快捷开关浮层：挂在工具行右侧按钮上方，不会再压到进度条 -->
-				<div ref="tools" class="quick-pill" :class="{ expanded: moreOpen }" role="group" aria-label="播放器快捷开关">
-					<button
-						type="button"
-						class="quick-btn cover-toggle"
-						:class="{ active: props.coverVisible }"
-						:title="props.coverVisible ? '收起封面，专注歌词' : '显示封面'"
-						:aria-label="props.coverVisible ? '收起封面' : '显示封面'"
-						@click="emit('toggleCover')"
-					>
-						<Icon :name="props.coverVisible ? 'tabler:photo' : 'tabler:photo-off'" />
-					</button>
-					<button type="button" class="quick-btn" title="分享带进度的播放链接" aria-label="分享带进度的播放链接" @click="emit('share')">
-						<Icon name="tabler:link" />
-					</button>
-					<button
-						type="button"
-						class="quick-btn"
-						:class="{ active: settings.comments }"
-						:title="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
-						:aria-label="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
-						@click="toggleSetting('comments')"
-					>
-						<Icon name="tabler:message-2" />
-					</button>
-					<button
-						type="button"
-						class="quick-btn"
-						:class="{ active: settings.effects }"
-						:title="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
-						:aria-label="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
-						@click="toggleSetting('effects')"
-					>
-						<Icon name="tabler:sparkles" />
-					</button>
-				</div>
+				<!-- 快捷开关浮层：桌面挂在工具行上方；手机从三点按钮左侧滑出，浮在图标之上 -->
+				<Transition name="quick-pill">
+					<div v-show="moreOpen" ref="tools" class="quick-pill" role="group" aria-label="播放器快捷开关">
+						<button
+							type="button"
+							class="quick-btn cover-toggle"
+							:class="{ active: props.coverVisible }"
+							:title="props.coverVisible ? '收起封面，专注歌词' : '显示封面'"
+							:aria-label="props.coverVisible ? '收起封面' : '显示封面'"
+							@click="emit('toggleCover')"
+						>
+							<Icon :name="props.coverVisible ? 'tabler:photo' : 'tabler:photo-off'" />
+						</button>
+						<button
+							type="button"
+							class="quick-btn lyrics-toggle"
+							:class="{ active: props.lyricsVisible }"
+							:title="props.lyricsVisible ? '收起歌词，专注封面' : '显示歌词'"
+							:aria-label="props.lyricsVisible ? '收起歌词' : '显示歌词'"
+							:aria-pressed="props.lyricsVisible"
+							@click="emit('toggleLyrics')"
+						>
+							<Icon :name="props.lyricsVisible ? 'tabler:microphone' : 'tabler:microphone-off'" />
+						</button>
+						<button type="button" class="quick-btn" title="分享带进度的播放链接" aria-label="分享带进度的播放链接" @click="emit('share')">
+							<Icon name="tabler:link" />
+						</button>
+						<button
+							type="button"
+							class="quick-btn"
+							:class="{ active: settings.comments }"
+							:title="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
+							:aria-label="settings.comments ? '隐藏网易云热评' : '显示网易云热评'"
+							@click="toggleSetting('comments')"
+						>
+							<Icon name="tabler:message-2" />
+						</button>
+						<button
+							type="button"
+							class="quick-btn"
+							:class="{ active: settings.effects }"
+							:title="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
+							:aria-label="settings.effects ? '关闭歌词特效' : '开启歌词特效'"
+							@click="toggleSetting('effects')"
+						>
+							<Icon name="tabler:sparkles" />
+						</button>
+					</div>
+				</Transition>
 			</div>
 		</div>
 	</div>
@@ -298,7 +315,7 @@ function openPlaylist() {
 
 // ---------- 传输键 ----------
 
-// 播放键居中；右侧是一组快捷开关胶囊（封面 / 分享 / 热评 / 特效 / HDR）
+// 播放键居中；右侧是一组快捷开关胶囊（封面 / 歌词 / 分享 / 热评 / 特效）
 .transport-row {
 	display: flex;
 	align-items: center;
@@ -317,7 +334,7 @@ function openPlaylist() {
 }
 
 .quick-pill {
-	display: none;
+	display: flex;
 	align-items: center;
 	gap: 0.12rem;
 	position: absolute;
@@ -330,24 +347,18 @@ function openPlaylist() {
 	background: rgb(18 21 31 / 72%);
 	backdrop-filter: blur(0.8rem) saturate(1.15);
 	transform-origin: bottom right;
+	transition:
+		opacity 0.18s ease,
+		translate 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+		scale 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 	z-index: 6;
-
-	&.expanded {
-		display: flex;
-		animation: quick-pill-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-	}
 }
 
-@keyframes quick-pill-in {
-	from {
-		opacity: 0;
-		transform: translateY(0.35rem) scale(0.96);
-	}
-
-	to {
-		opacity: 1;
-		transform: none;
-	}
+.quick-pill-enter-from,
+.quick-pill-leave-to {
+	opacity: 0;
+	scale: 0.94;
+	translate: 0 0.35rem;
 }
 
 .quick-btn {
@@ -486,7 +497,7 @@ function openPlaylist() {
 	border-radius: 50%;
 	font-size: 1.05rem;
 	color: var(--stage-ink-3, rgb(205 210 238 / 46%));
-	transition: background-color 0.16s, color 0.16s;
+	transition: background-color 0.16s, color 0.16s, opacity 0.18s ease;
 
 	&:hover {
 		background: rgb(255 255 255 / 9%);
@@ -657,29 +668,44 @@ function openPlaylist() {
 	}
 
 	.quick-pill {
-		bottom: calc(100% + 0.25rem);
+		justify-content: space-evenly;
+		inset-inline: 0 calc(2.5rem + 0.15rem);
+		top: 50%;
+		bottom: auto;
+		padding: 0.18rem;
+		box-shadow: 0 0.45rem 1.2rem rgb(0 0 0 / 35%);
+		background: rgb(18 21 31 / 94%);
+		transform: translateY(-50%);
+		transform-origin: right center;
 
-		.cover-toggle {
+		.cover-toggle,
+		.lyrics-toggle {
 			display: none;
 		}
 
-		.quick-btn:not(.cover-toggle) {
+		.quick-btn:not(.cover-toggle, .lyrics-toggle) {
 			height: 2.4rem;
 			min-width: 2.4rem;
 		}
 	}
 
-	// 手机上不悬浮：展开时把工具行原地换成快捷开关，避免盖住上一行传输键
+	.quick-pill-enter-from,
+	.quick-pill-leave-to {
+		scale: 0.9;
+		translate: 0.45rem 0;
+	}
+
+	// 三点按钮留在原位；展开的快捷条从它左侧滑出，直接盖在注音/翻译等图标上（图标淡出）
 	.utility-actions.more-open {
 		.utility-btn:not(.more-button),
 		a.utility-btn {
-			display: none;
+			opacity: 0;
+			pointer-events: none;
 		}
 
-		.quick-pill {
-			position: static;
-			inset: auto;
-			animation: none;
+		.more-button {
+			background: rgb(255 255 255 / 10%);
+			color: var(--stage-ink, #F7F8FF);
 		}
 	}
 
@@ -736,6 +762,16 @@ function openPlaylist() {
 	.transport-btn,
 	.ghost-btn {
 		transition: none;
+	}
+
+	.quick-pill {
+		transition: opacity 0.2s ease;
+	}
+
+	.quick-pill-enter-from,
+	.quick-pill-leave-to {
+		scale: 1;
+		translate: none;
 	}
 
 	.play-btn.needs-gesture::after,

@@ -56,10 +56,11 @@ export interface MusicSettings {
 const STORAGE_MODE = 'music-player.mode'
 const STORAGE_VOLUME = 'music-player.volume'
 const STORAGE_PROGRESS = 'music-player.progress'
-const STORAGE_SETTINGS = 'music-player.settings'
+// v2：默认值改为「注音、翻译关闭，歌词特效开启」；换 key 让旧版保存的默认值不再覆盖新默认
+const STORAGE_SETTINGS = 'music-player.settings.v2'
 /** 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效 */
 const CACHE_TTL = 5 * 60 * 1000
-const DEFAULT_SETTINGS: MusicSettings = { effects: true, translate: true, phonetic: true, serif: false, comments: true }
+const DEFAULT_SETTINGS: MusicSettings = { effects: true, translate: false, phonetic: false, serif: false, comments: true }
 
 export function formatMusicTime(sec: number): string {
 	if (!Number.isFinite(sec) || sec < 0)
@@ -829,7 +830,7 @@ export const useMusicStore = defineStore('music', () => {
 			const parsed = ttml ? parseTtml(ttml, song.name) : null
 			if (parsed && parsed.lines.length > 0) {
 				// TTML 自带音译/翻译；缺失的翻译再拿平台 tlyric 兜底
-				const upgraded = attachSidecars(parsed.lines, payload?.tlyric, payload?.romalrc)
+				const upgraded = attachSidecars(filterCreditLines(parsed.lines), payload?.tlyric, payload?.romalrc, payload?.lyric)
 				lines = upgraded
 				source = 'ttml'
 				applyLyrics(lines, source)

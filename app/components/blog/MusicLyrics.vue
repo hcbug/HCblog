@@ -35,7 +35,7 @@ const props = withDefaults(defineProps<{
 	emphasized?: WordEffects
 }>(), {
 	effectsEnabled: true,
-	translate: true,
+	translate: false,
 	anchor: 0.46,
 	compact: false,
 	emphasized: undefined,
@@ -114,6 +114,10 @@ function buildAnnotation(line: LrcLine): string[] | null {
 		return null
 	if (words.every(word => word.pron !== undefined))
 		return words.map(word => word.pron ?? '')
+	// 数据错位兜底：音节数远多于词数（例如整条 LRC 罗马音被贴到拆分的短行）时，
+	// 不逐词硬塞——长注音会把列宽撑爆导致整句换行；退回整行罗马音可横向滚动查看
+	if (tokens.length > words.length * 2.2)
+		return null
 
 	const weights = words.map((word) => {
 		const han = word.text.match(/\p{Script=Han}/gu)?.length ?? 0

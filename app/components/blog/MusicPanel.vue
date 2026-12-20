@@ -441,7 +441,8 @@ function setTab(open: boolean) {
 	position: absolute;
 	inset-inline-end: 0.55rem;
 	top: 3.3rem;
-	width: min(12rem, calc(100% - 1.1rem));
+	width: max-content;
+	max-width: calc(100% - 1.1rem);
 	z-index: 5;
 }
 
@@ -798,7 +799,8 @@ function setTab(open: boolean) {
 	.more-layer {
 		inset-inline-end: 0.45rem;
 		top: 3.1rem;
-		width: min(12rem, calc(100% - 0.9rem));
+		width: max-content;
+		max-width: calc(100% - 0.9rem);
 	}
 }
 

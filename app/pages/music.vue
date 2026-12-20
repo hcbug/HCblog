@@ -64,6 +64,7 @@ const needsGesture = ref(false)
 /** 音频元信息都没拿到（duration === 0），多半是直链失效/网络问题 */
 const audioFailed = ref(false)
 const coverVisible = ref(true)
+const lyricsVisible = ref(true)
 const playlistOpen = ref(false)
 
 // 先按浅色渲染（与 SSR 一致），挂载后再读真实主题，避免水合类名不一致
@@ -86,6 +87,8 @@ const mvLoading = ref(false)
 /** 页面按 100ms 采样当前播放进度，喂给封面视频做同步 */
 const syncSec = ref(0)
 let mvSeq = 0
+/** 收起封面前 MV 正在播放：再次显示封面时自动恢复 MV，而不是退回静态封面 */
+const resumeMv = ref(false)
 
 const hasSong = computed(() => !!currentSong.value)
 const showCover = computed(() => hasSong.value && coverVisible.value)
@@ -295,19 +298,47 @@ function resetMv() {
 	mvOn.value = false
 	mvLoading.value = false
 	mvPayload.value = null
+	resumeMv.value = false
 }
 
 /** 打开影音模式：只拉地址，不暂停歌曲；视频静音、跟音频同步 */
 function toggleCover() {
-	if (coverVisible.value)
+	if (coverVisible.value) {
+		const resume = mvOn.value
 		closeCoverMv()
-	coverVisible.value = !coverVisible.value
+		resumeMv.value = resume
+		coverVisible.value = false
+		lyricsVisible.value = true
+		return
+	}
+	restoreCover()
+}
+
+/** 重新显示封面；若收起前正在放 MV，则继续放 MV */
+function restoreCover() {
+	coverVisible.value = true
+	if (resumeMv.value) {
+		resumeMv.value = false
+		void openMv()
+	}
+}
+
+/** 收起 / 显示歌词列（动画与收起封面一致；至少保留封面或歌词其中之一） */
+function toggleLyrics() {
+	if (lyricsVisible.value) {
+		lyricsVisible.value = false
+		if (!coverVisible.value)
+			restoreCover()
+		return
+	}
+	lyricsVisible.value = true
 }
 
 async function openMv() {
 	const song = currentSong.value
 	if (!song?.mvid)
 		return
+	resumeMv.value = false
 	if (mvPayload.value) {
 		coverVisible.value = true
 		mvOn.value = true
@@ -346,6 +377,7 @@ async function openMv() {
 /** 从影音模式回到普通封面 */
 function closeCoverMv() {
 	mvOn.value = false
+	resumeMv.value = false
 	if (mvLoading.value) {
 		mvSeq++
 		mvLoading.value = false
@@ -564,7 +596,7 @@ useIntervalFn(() => {
 <template>
 <div
 	class="music-page"
-	:class="{ 'is-light': isLight, 'is-cover-hidden': !showCover }"
+	:class="{ 'is-light': isLight, 'is-cover-hidden': !showCover, 'is-lyrics-hidden': !lyricsVisible }"
 >
 	<BlogMusicStageBackdrop :pic="currentSong?.pic ?? ''" :light="isLight" :pulse="pushPulse" />
 
@@ -603,7 +635,12 @@ useIntervalFn(() => {
 			</div>
 		</section>
 
-		<section v-if="!isMobile || !showCover" class="stage-lyrics-col">
+		<section
+			v-if="!isMobile || !showCover"
+			class="stage-lyrics-col"
+			:aria-hidden="!lyricsVisible"
+			:inert="!lyricsVisible || undefined"
+		>
 			<div class="lyrics-slot">
 				<BlogMusicStageLyrics
 					:lines="lrcLines"
@@ -648,8 +685,10 @@ useIntervalFn(() => {
 		:needs-gesture="needsGesture"
 		:audio-failed="audioFailed"
 		:cover-visible="coverVisible"
+		:lyrics-visible="lyricsVisible"
 		@open-playlist="openPlaylist"
 		@toggle-cover="toggleCover"
+		@toggle-lyrics="toggleLyrics"
 		@share="share"
 	/>
 
@@ -718,6 +757,10 @@ useIntervalFn(() => {
 
 .music-page.is-cover-hidden {
 	--cover-col-w: 0px;
+	--cover-gap: 0px;
+}
+
+.music-page.is-lyrics-hidden {
 	--cover-gap: 0px;
 }
 
@@ -791,25 +834,28 @@ useIntervalFn(() => {
 // ---------- 主体（封面列可动画收起，歌词平滑让位） ----------
 
 .stage-main {
-	display: grid;
+	display: flex;
 	flex: 1;
-	grid-template-columns: var(--cover-col-w) minmax(0, 1fr);
+	align-items: stretch;
+	justify-content: flex-start;
 	gap: var(--cover-gap);
 	position: relative;
 	min-height: 0;
 	padding-inline: var(--stage-pad-x);
-	transition:
-		grid-template-columns 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-		gap 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+	transition: gap 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 	z-index: 1;
 }
 
 .stage-cover-col {
 	display: flex;
+	flex: 0 0 var(--cover-col-w);
 	align-items: center;
 	justify-content: center;
 	min-width: 0;
 	min-height: 0;
+	transition:
+		flex-basis 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+		flex-grow 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .music-page.is-cover-hidden .stage-cover-col {
@@ -829,16 +875,33 @@ useIntervalFn(() => {
 
 .stage-lyrics-col {
 	display: flex;
+	flex: 1 1 0;
 	flex-direction: column;
+	overflow: hidden;
 	min-width: 0;
 	min-height: 0;
 	padding-block: clamp(0.5rem, 2vh, 1.5rem) 0;
+	transition:
+		flex-grow 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 0.35s ease,
+		transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .music-page.is-cover-hidden .stage-lyrics-col {
-	width: 100%;
 	max-width: 62rem;
 	margin-inline: auto;
+}
+
+.music-page.is-lyrics-hidden .stage-cover-col {
+	flex-grow: 1;
+}
+
+// 收起歌词：与收起封面镜像——歌词列淡出右滑，封面列摊开居中
+.music-page.is-lyrics-hidden .stage-lyrics-col {
+	flex-grow: 0;
+	opacity: 0;
+	transform: translateX(2.2rem) scale(0.94);
+	pointer-events: none;
 }
 
 .lyrics-slot {
@@ -1100,7 +1163,8 @@ useIntervalFn(() => {
 	.topbar-btn,
 	.fallback-btn,
 	.cover-slot,
-	.stage-cover-col {
+	.stage-cover-col,
+	.stage-lyrics-col {
 		transition: none;
 	}
 

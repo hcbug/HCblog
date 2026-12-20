@@ -3,7 +3,6 @@
 	card
 	dim
 	title="Game"
-	bg-img="https://api.iconify.design/mingcute:horn-line"
 	bg-right
 >
 	<div class="title text-creative">

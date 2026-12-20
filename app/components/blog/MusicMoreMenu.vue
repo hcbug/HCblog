@@ -75,34 +75,33 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 .more-menu {
 	display: flex;
-	flex-direction: column;
-	gap: 0.55rem;
-	padding: 0.35rem;
+	padding: 0.26rem;
 	border: 1px solid var(--c-border);
-	border-radius: 1rem;
-	box-shadow: var(--box-shadow-1), var(--box-shadow-3);
+	border-radius: 2rem;
+	box-shadow: var(--box-shadow-3);
 	background-color: var(--ld-bg-card);
-	backdrop-filter: blur(0.75rem);
+	backdrop-filter: blur(0.8rem) saturate(1.15);
 	font-size: 0.8rem;
 	color: var(--c-text-2);
 }
 
 .menu-grid {
-	display: grid;
-	grid-template-columns: repeat(3, 1fr);
-	gap: 0.2rem;
+	display: flex;
+	align-items: center;
+	gap: 0.12rem;
 }
 
 .menu-btn {
 	display: grid;
 	place-items: center;
-	min-height: 2.5rem;
-	padding: 0.4rem;
-	border-radius: 0.8rem;
-	background-color: var(--c-bg-3);
-	font-size: 1.15rem;
+	width: 1.9rem;
+	height: 1.9rem;
+	padding: 0;
+	border-radius: 50%;
+	background-color: transparent;
+	font-size: 1rem;
 	color: var(--c-text-2);
-	transition: background-color 0.18s, color 0.18s;
+	transition: background-color 0.16s, color 0.16s;
 	cursor: pointer;
 
 	&:hover {
@@ -112,12 +111,20 @@ onBeforeUnmount(() => {
 
 	&:focus-visible {
 		outline: 2px solid var(--c-primary-soft);
-		outline-offset: -1px;
+		outline-offset: 1px;
 	}
 
 	&.active {
 		background-color: var(--ld-bg-active);
 		color: var(--c-primary);
+	}
+}
+
+// 手机上沿用沉浸页的规则：快捷按钮放大到适合触控的尺寸
+@media (max-width: $breakpoint-mobile) {
+	.menu-btn {
+		width: 2.4rem;
+		height: 2.4rem;
 	}
 }
 

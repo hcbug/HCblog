@@ -19,7 +19,7 @@ const props = withDefaults(defineProps<{
 	anchor?: number
 }>(), {
 	effectsEnabled: true,
-	translate: true,
+	translate: false,
 	status: 'idle',
 	hasSong: false,
 	anchor: 0.44,
