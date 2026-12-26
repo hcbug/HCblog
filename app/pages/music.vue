@@ -17,8 +17,12 @@ const toast = useToast()
 const requestUrl = useRequestURL()
 const isMobile = useMediaQuery('(max-width: 768px)')
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
-/** 封面 / MV 的「播放放大、暂停缩小」只跟随播放键点按；切歌瞬间的 playing 抖动不触发 */
-const coverPlaying = ref(false)
+/**
+ * 封面 / MV 的「播放放大、暂停缩小」跟随播放键点按；切歌瞬间的 playing 抖动不触发。
+ * 初值要读取 store：从小窗进入时歌曲已经在播，之后不会再有 playing 变 true 的时机，
+ * 否则封面会停在暂停态的小尺寸，要暂停再播放才会弹大。
+ */
+const coverPlaying = ref(music.playing)
 let lastSongSwitchAt = 0
 let coverPlayTimer: ReturnType<typeof setTimeout> | undefined
 

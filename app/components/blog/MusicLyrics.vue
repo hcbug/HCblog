@@ -1084,12 +1084,10 @@ onBeforeUnmount(() => {
 }
 
 // 浅色主题：未唱的行、注音与小字翻译原来的灰阶在浅底上太淡，单独提一档；
-// 取消未唱行的模糊，保证小窗里也能看清每一句。
+// 保留和深色一致的未唱行模糊（悬停 / 滑动时同样会清除）
 .music-lyrics.is-compact.is-light {
 	.lyric-line {
 		--line-opacity: 0.7;
-
-		filter: none;
 	}
 
 	.lyric-line.active {
