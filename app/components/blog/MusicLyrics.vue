@@ -717,35 +717,31 @@ onBeforeUnmount(() => {
 		position: relative;
 	}
 
-	// 逐字：用双层背景做卡拉OK填充，字形本身就是蒙版
+	// 逐字：唱到的字从底色平滑「填」成主色并略微放大；唱过保持放大，不回落
 	.lyric-word {
 		display: inline-block;
 		position: relative;
 		white-space: pre;
-		transition: color 0.24s ease, translate 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+		transition:
+			color 0.24s ease,
+			scale 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+			translate 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+		scale: 1;
 		translate: 0 0;
 
 		&.sung {
 			color: var(--c-primary);
 
-			/* 唱过的字保持抬起，不回落到基线（“唱到上升，唱过不降”） */
+			/* 唱过的字保持抬起、放大，不回落到基线（唱到放大，唱过不缩） */
+			scale: 1.12;
 			translate: 0 -0.075em;
 		}
 
-		// 唱到的字微微抬高：卡拉OK 的“亮起 + 顶一下”
+		// 唱到的字：颜色从底色渐变填充到主色，同时放大；不再用横向扫描的遮罩
 		&.current {
-			/* stylelint-disable-next-line property-no-vendor-prefix */
-			-webkit-background-clip: text;
-			background-clip: text;
-			background-image:
-				linear-gradient(100deg, #FFF 0%, #E8F1FF 34%, var(--c-primary) 82%),
-				linear-gradient(var(--word-base), var(--word-base));
-			background-repeat: no-repeat;
-			background-size: 0% 100%, 100% 100%;
-			color: transparent;
-			animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
+			animation: lyric-word-tint var(--word-dur, 0.3s) linear forwards;
+			scale: 1.12;
 			translate: 0 -0.075em;
-			-webkit-text-fill-color: transparent;
 		}
 	}
 
@@ -991,14 +987,6 @@ onBeforeUnmount(() => {
 	border-radius: 0.8rem;
 	mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
 
-	// 小窗跟随所在卡片与主题的底色（深色主题白字、浅色主题深字）；
-	// 正在唱的字也从主题前景色渐变到主色，避免浅色主题里白字消失在浅底上
-	.lyric-word.current {
-		background-image:
-			linear-gradient(100deg, var(--c-text-1) 0%, var(--c-primary) 82%),
-			linear-gradient(var(--word-base), var(--word-base));
-	}
-
 	.lyric-line {
 		--line-opacity: 0.5;
 
@@ -1119,6 +1107,19 @@ onBeforeUnmount(() => {
 	}
 }
 
+// 浅色主题的沉浸页：.music-page 会把舞台文字统一覆写成浅色，但歌手胶囊底色仍是
+// 主题的白色（--ld-bg-blur），于是浅字压在浅底上几乎看不见；这里只修沉浸页的芯片，
+// 小窗（compact）沿用卡片里的深色字。用主题色相 + 深色墨色，浅底上足够清楚。
+.music-lyrics.is-light:not(.is-compact) {
+	.singer-chip {
+		border-color: hsl(var(--hue-theme) 22% 42% / 26%);
+		box-shadow: 0 0.12rem 0.5rem hsl(var(--hue-theme) 30% 40% / 16%);
+		background-color: hsl(var(--hue-theme) 40% 99% / 90%);
+		text-shadow: none;
+		color: hsl(var(--hue-theme) 30% 28%);
+	}
+}
+
 // ---------- 动画 ----------
 
 @keyframes singer-chip-in {
@@ -1144,7 +1145,7 @@ onBeforeUnmount(() => {
 	}
 
 	.lyric-word.current {
-		background-size: 100% 100%, 100% 100%;
+		color: var(--c-primary);
 		animation: none;
 	}
 }

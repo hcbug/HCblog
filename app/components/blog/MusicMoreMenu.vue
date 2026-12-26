@@ -12,6 +12,10 @@ function toggleTranslate() {
 	musicStore.setSetting('translate', !settings.value.translate)
 }
 
+function toggleSerif() {
+	musicStore.setSetting('serif', !settings.value.serif)
+}
+
 function toggleEffects() {
 	musicStore.setSetting('effects', !settings.value.effects)
 }
@@ -57,6 +61,17 @@ onBeforeUnmount(() => {
 			@click="toggleTranslate"
 		>
 			<Icon name="tabler:language" />
+		</button>
+		<button
+			type="button"
+			class="menu-btn"
+			:class="{ active: settings.serif }"
+			:aria-pressed="settings.serif"
+			aria-label="衬线歌词"
+			:title="settings.serif ? '切换为无衬线歌词' : '切换为有笔锋的衬线歌词'"
+			@click="toggleSerif"
+		>
+			<Icon name="tabler:typography" />
 		</button>
 		<button
 			class="menu-btn"

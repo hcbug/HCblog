@@ -38,7 +38,7 @@
 
 	.lyric-line.fx-wave.active .lyric-word.current {
 		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 			fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--wi, 0) * 0.055s) 1 both;
 	}
 
@@ -49,7 +49,7 @@
 
 	.lyric-line.fx-shout.active .lyric-word.current {
 		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 			fx-shout 0.17s steps(2, end) calc(var(--wi, 0) * 0.02s) infinite;
 	}
 
@@ -173,7 +173,7 @@
 // 长音词自动颤音：不看 AI，只要这个词的时值够长，唱到一半就开始起伏
 .effects-on .lyric-word.is-long.current {
 	animation:
-		lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+		lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 		fx-tremble 0.15s ease-in-out var(--tremble-delay, 0.3s) infinite alternate;
 }
 
@@ -208,7 +208,7 @@
 
 	&.current.word-fx-heartbeat {
 		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 			fx-heartbeat-word 0.92s ease-in-out infinite;
 	}
 
@@ -218,7 +218,7 @@
 
 	&.current.word-fx-wave {
 		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 			fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) 1 both;
 	}
 
@@ -228,7 +228,7 @@
 
 	&.current.word-fx-shake {
 		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 			fx-tremble 0.16s ease-in-out infinite alternate;
 	}
 
@@ -280,7 +280,7 @@
 
 	&.current.word-fx-swell {
 		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
+			lyric-word-tint var(--word-dur, 0.3s) linear forwards,
 			fx-word-swell 1.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 
@@ -559,5 +559,16 @@
 
 	to {
 		background-size: 100% 100%, 100% 100%;
+	}
+}
+
+// 歌词舞台的「填充」：整字颜色从底色柔和过渡到主色（时间上的渐变，不是横向扫描）
+@keyframes lyric-word-tint {
+	from {
+		color: var(--word-base);
+	}
+
+	to {
+		color: var(--c-primary);
 	}
 }
