@@ -27,9 +27,10 @@ useSeoMeta({
 
 const layoutStore = useLayoutStore()
 layoutStore.setAside(['blog-greeting', 'blog-stats', 'blog-log'])
+const toast = useToast()
 
 const CACHE_KEY = 'fcircle.cache'
-const CACHE_TTL = 30 * 60 * 1000
+const CACHE_TTL = 24 * 60 * 60 * 1000
 
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const response = ref<FcircleResponse | null>(null)
@@ -103,6 +104,8 @@ async function load(force = false) {
 	}
 	catch (e) {
 		console.warn('朋友圈数据获取失败', e)
+		if (force)
+			toast.show(response.value ? '重新抓取失败，先显示上次的内容' : '重新抓取失败，稍后再试', { icon: 'tabler:alert-triangle' })
 		if (response.value)
 			status.value = 'ready' // 保留旧数据
 		else
@@ -125,8 +128,7 @@ onMounted(() => {
 	if (cached) {
 		response.value = cached
 		status.value = 'ready'
-		// 静默后台刷新，保持新鲜
-		load()
+		// 缓存有效期内直接使用，不自动重新抓取；需要更新时点「重新抓取」
 	}
 	else {
 		load()
@@ -146,13 +148,19 @@ onMounted(() => {
 			朋友圈
 		</h2>
 		<p class="page-desc">
-			聚合友链博客的最新文章，每 30 分钟自动刷新
+			聚合友链博客的最新文章，缓存 1 天
 			<span v-if="generatedText">· 更新于 {{ generatedText }}</span>
 			<span v-if="response?.stats">· {{ response.stats.sites }} 个站点 / {{ response.stats.posts }} 篇文章</span>
 		</p>
-		<button class="refresh-btn" :disabled="refreshing" @click="load(true)">
+		<button
+			class="refresh-btn"
+			:disabled="refreshing || (!response && status === 'loading')"
+			aria-label="重新抓取友圈文章"
+			title="忽略缓存，立即重新抓取所有友链文章"
+			@click="load(true)"
+		>
 			<Icon class="refresh-icon" :class="{ spinning: refreshing }" name="tabler:refresh" />
-			{{ refreshing ? '刷新中…' : '刷新' }}
+			{{ refreshing ? '抓取中…' : '重新抓取' }}
 		</button>
 	</header>
 

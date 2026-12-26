@@ -1,7 +1,7 @@
 /**
  * Meting API 代理：浏览器直连受 CORS 限制且不支持 JSONP，由服务端转发。
  * - type: playlist | song | url | lrc
- * - 内存缓存 5 分钟；主实例失败时自动切换备用实例
+ * - 内存缓存 1 天；主实例失败时自动切换备用实例（?refresh=1 可强制更新）
  * - ?refresh=1 跳过缓存并返回 no-store，改完歌单可立即生效
  * - type=url 返回带签名的临时地址，必须 no-store，不能进缓存
  * - type=song 用于分享链接（/music?id=）里歌曲不在歌单时的元信息补全
@@ -9,7 +9,7 @@
 import blogConfig from '~~/blog.config'
 import { createTtlCache } from '../utils/ttl-cache'
 
-const CACHE_TTL = 5 * 60 * 1000
+const CACHE_TTL = 24 * 60 * 60 * 1000
 const CACHE_MAX = 100
 /** 单次歌单最多取 1000 首，防止构造超大 limit 拖垮上游 */
 const MAX_LIMIT = 1000

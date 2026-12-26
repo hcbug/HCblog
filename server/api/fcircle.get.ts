@@ -6,12 +6,12 @@ import { createSingleFlight, createTtlCache } from '../utils/ttl-cache'
 /**
  * 朋友圈：抓取友链中博客的订阅源最新文章。
  * - 数据源为 app/feeds.ts 中配置了 feed 的友链
- * - 服务端内存缓存 60 分钟，可用 ?refresh=1 强制刷新
+ * - 服务端内存缓存 1 天，可用 ?refresh=1 强制刷新
  * - 并发请求只抓取一次；抓取失败时回退到上一次成功的数据（stale）
  * - 客户端另有 localStorage 缓存，见 /fcircle 页面
  */
 
-const CACHE_TTL = 60 * 60 * 1000
+const CACHE_TTL = 24 * 60 * 60 * 1000
 const FEED_TIMEOUT = 5000
 const BATCH_SIZE = 10
 const MAX_POSTS_PER_SITE = 8
@@ -224,7 +224,7 @@ async function buildPayload(): Promise<FcirclePayload> {
 		generatedAt: Date.now(),
 	}
 
-	// 只有抓到内容才落缓存，避免把一次空结果缓存一小时
+	// 只有抓到内容才落缓存，避免把一次空结果缓存一天
 	if (sites.length) {
 		lastGood = payload
 		cache.set('all', payload)
@@ -236,7 +236,7 @@ export default defineEventHandler(async (event) => {
 	const force = getQuery(event).refresh === '1'
 	setHeader(event, 'Cache-Control', force
 		? 'no-store'
-		: 'public, max-age=60, s-maxage=300, stale-while-revalidate=600')
+		: 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600')
 
 	if (!force) {
 		const hit = cache.get('all')
