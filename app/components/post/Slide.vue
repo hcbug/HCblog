@@ -44,7 +44,7 @@ useEventListener(carouselEl, 'wheel', (e) => {
 				v-for="(article, index) in list"
 				:key="index"
 				class="slide-item"
-				:title="article.description"
+				:aria-label="article.title"
 				:to="article.path"
 			>
 				<NuxtImg class="cover" :src="article.image" :alt="compConf.showTitle ? '' : article.title" />
@@ -150,9 +150,10 @@ useEventListener(carouselEl, 'wheel', (e) => {
 	max-width: 80%;
 	aspect-ratio: 1.77;
 	margin: 0 min(0.5em, 1%);
-	border-radius: 0.5rem;
+	border-radius: 0.7rem;
 	scroll-snap-align: center;
 	scroll-snap-stop: always;
+	isolation: isolate;
 
 	// Firefox 图片 alt 为空时 fallback 失效
 	@supports (-moz-force-broken-image-icon: 1) {
@@ -163,43 +164,71 @@ useEventListener(carouselEl, 'wheel', (e) => {
 		display: block;
 		width: 100%;
 		height: 100%;
+		transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 		object-fit: cover;
-		transition: transform 0.6s ease;
 	}
 
 	>.stable-info, > .hover-info {
 		position: absolute;
 		text-align: center;
-		text-shadow: var(--text-shadow-black);
 		color: white;
-		transition: opacity 0.2s;
+		transition: opacity 0.25s ease;
 	}
 
 	> .stable-info {
 		overflow: hidden;
 		bottom: 0;
 		width: 100%;
-		padding: 0.5em;
-		background-image: linear-gradient(transparent, #0003, #0005);
+		padding: 0.55em 0.7em;
+		border-radius: 0 0 0.7rem 0.7rem;
+		background-image: linear-gradient(transparent, rgb(0 0 0 / 22%), rgb(0 0 0 / 55%));
 		white-space: nowrap;
 		text-overflow: ellipsis;
+		text-shadow: var(--text-shadow-black);
 	}
 
+	// 毛玻璃信息层：整张卡片盖一层半透明玻璃，模糊背后的封面，只让封面色彩透出来
 	> .hover-info {
-		display: grid;
-		place-items: center;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0.32em;
+		overflow: hidden;
 		opacity: 0;
 		inset: 0;
-		padding: 1em;
-		backdrop-filter: brightness(0.8) saturate(10) contrast(0.8) blur(2em);
+		padding: 0.9em 1em;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%);
+		background:
+			radial-gradient(circle at 18% 12%, rgb(255 255 255 / 26%), transparent 55%),
+			linear-gradient(135deg, rgb(255 255 255 / 14%), rgb(10 14 24 / 48%));
+		backdrop-filter: blur(1.1rem) saturate(1.35);
+		text-shadow: 0 1px 0.4rem rgb(0 0 0 / 55%);
+		transform: translateY(0.35rem) scale(0.985);
+		transition:
+			opacity 0.26s ease,
+			transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 
 		> .title {
+			display: -webkit-box;
+			flex-shrink: 0;
+			overflow: hidden;
+			max-width: 100%;
+			font-size: 1.08em;
+			font-weight: 600;
+			-webkit-line-clamp: 2;
+			line-height: 1.32;
 			text-wrap: balance;
+			-webkit-box-orient: vertical;
 		}
 
 		> .desc {
-			opacity: 0.5;
-			font-size: 0.8em;
+			flex-shrink: 0;
+			opacity: 0.78;
+			font-size: 0.68em;
+			letter-spacing: 0.02em;
+			line-height: 1.3;
 		}
 	}
 
@@ -210,17 +239,23 @@ useEventListener(carouselEl, 'wheel', (e) => {
 
 		> .hover-info {
 			opacity: 1;
+			transform: none;
 		}
 
-		// 悬停轻微推近封面，与毛玻璃信息层配合更有纵深
+		// 悬停轻微推近封面，玻璃层透出模糊后的封面色彩
 		> .cover {
-			transform: scale(1.06);
+			transform: scale(1.05);
 		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		> .cover {
-			transition: none;
+		> .cover,
+		> .hover-info {
+			transition: opacity 0.2s ease;
+		}
+
+		> .hover-info {
+			transform: none;
 		}
 	}
 }
