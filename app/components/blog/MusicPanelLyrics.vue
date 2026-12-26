@@ -122,6 +122,6 @@ const countLabel = computed(() => {
 	font-size: 0.82rem;
 	line-height: 1.6;
 	text-align: center;
-	color: var(--c-text-3);
+	color: var(--c-text-2);
 }
 </style>

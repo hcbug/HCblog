@@ -658,23 +658,25 @@ useIntervalFn(() => {
 			</div>
 		</section>
 
-		<aside v-if="commentVisible && activeComment && (!isMobile || !showCover)" class="stage-hot" aria-label="网易云热评">
-			<Transition name="hot-fade" mode="out-in">
-				<div
-					:key="activeComment.id"
-					class="hot-item"
-					@mouseenter="stopCommentRotation"
-					@mouseleave="scheduleCommentRotation"
-				>
-					<p class="hot-text">
-						{{ activeComment.content }}
-					</p>
-					<p class="hot-meta">
-						网易云热评 · {{ formatLikes(activeComment.likes) }} 赞
-					</p>
-				</div>
-			</Transition>
-		</aside>
+		<Transition name="hot-panel">
+			<aside v-if="commentVisible && activeComment && (!isMobile || !showCover)" class="stage-hot" aria-label="网易云热评">
+				<Transition name="hot-fade" mode="out-in">
+					<div
+						:key="activeComment.id"
+						class="hot-item"
+						@mouseenter="stopCommentRotation"
+						@mouseleave="scheduleCommentRotation"
+					>
+						<p class="hot-text">
+							{{ activeComment.content }}
+						</p>
+						<p class="hot-meta">
+							网易云热评 · {{ formatLikes(activeComment.likes) }} 赞
+						</p>
+					</div>
+				</Transition>
+			</aside>
+		</Transition>
 	</section>
 
 	<h1 v-if="!showCover" class="visually-hidden">
@@ -974,6 +976,19 @@ useIntervalFn(() => {
 	transform: translateY(-0.35rem);
 }
 
+// 收起 / 展开网易云热评：向工具栏方向淡出缩回，展开时再滑回
+.hot-panel-enter-active,
+.hot-panel-leave-active {
+	transform-origin: right bottom;
+	transition: opacity 0.34s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hot-panel-enter-from,
+.hot-panel-leave-to {
+	opacity: 0;
+	transform: translate(0.65rem, 0.7rem) scale(0.92);
+}
+
 // ---------- 加载/加载失败的整页兜底 ----------
 
 .stage-fallback {
@@ -1126,7 +1141,10 @@ useIntervalFn(() => {
 	}
 
 	.music-page.is-cover-hidden .stage-lyrics-col {
+		/* 移动端纵向 flex 下，桌面的 auto 左右外边距会让歌词列收缩成 fit-content，对唱右对齐长句会被裁；这里显式铺满 */
+		width: 100%;
 		max-width: none;
+		margin-inline: 0;
 	}
 
 	.lyrics-slot {
@@ -1174,12 +1192,16 @@ useIntervalFn(() => {
 
 	.stage-hot,
 	.hot-fade-enter-active,
-	.hot-fade-leave-active {
+	.hot-fade-leave-active,
+	.hot-panel-enter-active,
+	.hot-panel-leave-active {
 		transition: none;
 	}
 
 	.hot-fade-enter-from,
-	.hot-fade-leave-to {
+	.hot-fade-leave-to,
+	.hot-panel-enter-from,
+	.hot-panel-leave-to {
 		transform: none;
 	}
 }

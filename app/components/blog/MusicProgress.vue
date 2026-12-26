@@ -268,12 +268,41 @@ function onTrackKey(e: KeyboardEvent) {
 		height: 2.15rem;
 	}
 
+	// 小窗跟随站点主题：原来固定用白/浅蓝，浅色主题下轨道和填充几乎看不见
+	.progress-rail {
+		box-shadow: none;
+		background: color-mix(in srgb, var(--c-text-2) 22%, transparent);
+	}
+
+	.progress-fill {
+		box-shadow: 0 0 0.45rem var(--c-primary-soft);
+		background: linear-gradient(90deg, color-mix(in srgb, var(--c-primary) 62%, var(--c-bg)), var(--c-primary));
+	}
+
+	.progress-chorus {
+		box-shadow: 0 0 0.45rem var(--c-primary-soft);
+		background: color-mix(in srgb, var(--c-primary) 26%, transparent);
+	}
+
+	.progress-thumb {
+		box-shadow: 0 0 0 0.2rem var(--c-bg), 0 0.12rem 0.35rem rgb(0 0 0 / 25%);
+		background: var(--c-primary);
+	}
+
+	.progress-track:focus-visible {
+		outline-color: var(--c-primary);
+	}
+
 	.time-label {
 		font-size: 0.72rem;
 	}
 
 	.time-label.current {
 		text-align: start;
+	}
+
+	.time-label.current.previewing {
+		color: var(--c-primary);
 	}
 
 	.time-label.total {

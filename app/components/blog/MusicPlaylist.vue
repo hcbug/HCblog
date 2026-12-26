@@ -113,7 +113,7 @@ onMounted(() => {
 	gap: 0.7rem;
 	padding: 1.5rem;
 	font-size: 0.82rem;
-	color: var(--c-text-3);
+	color: var(--c-text-2);
 
 	.spinner {
 		font-size: 1.5rem;
@@ -127,7 +127,7 @@ onMounted(() => {
 	gap: 0.35rem;
 	padding: 0.35rem 0.9rem;
 	border-radius: 2rem;
-	background-color: var(--ld-bg-active);
+	background-color: var(--c-primary-soft);
 	font-size: 0.78rem;
 	color: var(--c-primary);
 	transition: background-color 0.18s, color 0.18s;
@@ -179,7 +179,7 @@ onMounted(() => {
 	}
 
 	&.active {
-		background-color: var(--ld-bg-active);
+		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 		animation: song-row-active 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 	}
@@ -233,7 +233,7 @@ onMounted(() => {
 	}
 
 	100% {
-		background-color: var(--ld-bg-active);
+		background-color: var(--c-primary-soft);
 		transform: none;
 	}
 }
@@ -267,7 +267,7 @@ onMounted(() => {
 
 .queue-search {
 	padding: 0.4rem 0.6rem;
-	border: 1px solid var(--c-border);
+	border: 1px solid color-mix(in srgb, var(--c-text-2) 16%, transparent);
 	border-radius: 2rem;
 	background: var(--c-bg-soft);
 	transition: border-color 0.18s, box-shadow 0.18s;
@@ -286,7 +286,8 @@ onMounted(() => {
 		color: inherit;
 
 		&::placeholder {
-			color: var(--c-text-3);
+			opacity: 0.65;
+			color: var(--c-text-2);
 		}
 	}
 }

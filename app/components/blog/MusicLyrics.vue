@@ -11,7 +11,8 @@
  *   规则产出，AI（/api/lyric-ai）在此基础上二次挑选；可整体关闭；
  * - 唱完的「消散 / 破碎」用持续状态而不是一次性动画，避免旧行闪一下又变回原样；
  * - 注音按「词 / 字」逐项对齐到歌词下方（上下对应），行级罗马音只作为兜底；
- * - 「网易云逐行」没有逐字时间轴：不做逐字卡拉OK，整句升起并变亮。
+ * - 没有官方逐字时间轴的「网易云逐行」会用按字数合成的节奏，同样逐字填充；
+ *   前端不区分 AMLL / 网易云逐行，所有歌词一律走同一套逐字演出。
  */
 import type { LrcLine } from '~/utils/lyric'
 import type { LyricEffect, WordEffects } from '~/utils/lyric-effects'
@@ -50,6 +51,8 @@ const { countdown, currentSec, duration, introGuide, outroComment, settings } = 
 
 const rootEl = useTemplateRef<HTMLDivElement>('root')
 const trackEl = useTemplateRef<HTMLDivElement>('track')
+const colorMode = useColorMode()
+const isLight = computed(() => colorMode.value !== 'dark')
 const reducedMotion = usePreferredReducedMotion()
 
 /** 用户正在自己滑动：这段时间不虚化，方便逐句看清 */
@@ -57,8 +60,6 @@ const freeScroll = ref(false)
 
 const activeEffect = computed(() => props.effects[props.activeIndex])
 const spotActive = computed(() => props.effectsEnabled && activeEffect.value?.kind === 'spot')
-/** 「网易云逐行」没有逐字时间轴：整句表演，不做逐字渐变 */
-const lineOnly = computed(() => music.lyricsSource === 'lrc' && !props.compact)
 /** 注音开关：关掉后整行罗马音/拼音都不显示 */
 const phoneticOn = computed(() => settings.value.phonetic)
 const serifOn = computed(() => settings.value.serif)
@@ -426,7 +427,7 @@ onBeforeUnmount(() => {
 		'is-compact': compact,
 		'is-free-scroll': freeScroll,
 		'is-serif': serifOn,
-		'line-only': lineOnly,
+		'is-light': isLight,
 	}"
 	:style="{ '--anchor': `${anchor * 100}%` }"
 	role="group"
@@ -576,7 +577,9 @@ onBeforeUnmount(() => {
 		content: "";
 		position: absolute;
 		opacity: var(--line-bar-opacity, 0.26);
-		inset-block: 0.3em;
+
+		// 只陪歌词文字本身，不随行高/放大效果伸出文字上下沿（否则会「穿」出歌词区）
+		inset-block: 0.55em;
 		inset-inline-start: 0.28em;
 		width: 3px;
 		border-radius: 2px;
@@ -595,6 +598,12 @@ onBeforeUnmount(() => {
 	&.align-right {
 		padding-inline: 0.6em 1em;
 		text-align: end;
+		transform-origin: right center;
+
+		// 右对齐的行贴着列尾，行级/逐行动画若还从左往右放大就会顶出容器被裁
+		.lyric-anim {
+			transform-origin: right center;
+		}
 
 		&::before {
 			inset-inline: auto 0.28em;
@@ -604,6 +613,11 @@ onBeforeUnmount(() => {
 	&.align-center {
 		padding-inline: 1em;
 		text-align: center;
+		transform-origin: center center;
+
+		.lyric-anim {
+			transform-origin: center center;
+		}
 
 		&::before {
 			display: none;
@@ -776,6 +790,18 @@ onBeforeUnmount(() => {
 	}
 }
 
+// 行内动画（fx-swell / fx-heartbeat）的缩放基点跟随对齐方向；
+// 效果样式在 .effects-on 下权重更高，这里带同样前缀才能覆盖
+.music-lyrics.effects-on {
+	.lyric-line.align-right .lyric-anim {
+		transform-origin: right center;
+	}
+
+	.lyric-line.align-center .lyric-anim {
+		transform-origin: center center;
+	}
+}
+
 // 间奏三点：独立成行（放在 .lyric-line 之外），风格对齐前奏的浮动三点
 .lyric-countdown-row {
 	display: flex;
@@ -913,32 +939,6 @@ onBeforeUnmount(() => {
 	}
 }
 
-// ---------- 「网易云逐行」：不做逐字渐变，整句升起并整体点亮 ----------
-
-.line-only {
-	.lyric-line .lyric-anim {
-		transition: translate 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
-	}
-
-	.lyric-line.active .lyric-anim,
-	.lyric-line.past .lyric-anim {
-		translate: 0 -0.1em;
-	}
-
-	.lyric-word.sung {
-		translate: 0 0;
-	}
-
-	.lyric-line.active .lyric-word,
-	.lyric-line.active .lyric-word.current {
-		background-image: none;
-		color: var(--c-primary);
-		animation: none;
-		translate: 0 0;
-		-webkit-text-fill-color: currentcolor;
-	}
-}
-
 // ---------- 小窗紧凑排版 ----------
 
 .plain-word {
@@ -1009,6 +1009,7 @@ onBeforeUnmount(() => {
 		filter: blur(0.75px);
 
 		&::before {
+			inset-block: 0.38em;
 			inset-inline-start: 0;
 			width: 2px;
 		}
@@ -1038,12 +1039,85 @@ onBeforeUnmount(() => {
 		font-size: 0.7em;
 	}
 
+	// 小窗宽度有限：行级放大/心跳会让长句溢出卡片被裁，改用不改变宽度的演出
+	.lyric-line.fx-swell.active .lyric-anim,
+	.lyric-line.fx-heartbeat.active .lyric-anim {
+		animation: none;
+	}
+
 	.lyric-line.fx-spot.active {
-		--line-scale: 1.04;
+		--line-scale: 1;
 	}
 
 	.lyric-trans {
 		font-size: 0.66em;
+	}
+
+	// 悬停到某一句时去掉虚化（与沉浸页一致）
+	.lyric-line:hover {
+		filter: none;
+	}
+}
+
+// 小窗手动滑动时：暂停自动跟随期间全部歌词清楚可读（与沉浸页的 is-free-scroll 一致）
+.music-lyrics.is-compact.is-free-scroll {
+	.lyric-line,
+	.lyric-line.past,
+	.lyric-line.is-bg,
+	.lyric-line.fx-whisper {
+		--line-opacity: 0.66;
+
+		filter: none;
+	}
+
+	.lyric-line.active {
+		--line-opacity: 1;
+
+		filter: none;
+	}
+
+	&.has-spot .lyric-line:not(.active) {
+		--line-opacity: 0.66;
+
+		filter: none;
+	}
+}
+
+// 浅色主题：未唱的行、注音与小字翻译原来的灰阶在浅底上太淡，单独提一档；
+// 取消未唱行的模糊，保证小窗里也能看清每一句。
+.music-lyrics.is-compact.is-light {
+	.lyric-line {
+		--line-opacity: 0.7;
+
+		filter: none;
+	}
+
+	.lyric-line.active {
+		--line-opacity: 1;
+	}
+
+	.syllable {
+		opacity: 0.82;
+		color: var(--c-text-2);
+	}
+
+	.syllable.lit {
+		opacity: 1;
+		color: var(--c-primary);
+	}
+
+	.lyric-roma {
+		opacity: 0.82;
+		color: var(--c-text-2);
+	}
+
+	.lyric-trans {
+		opacity: 0.88;
+		color: var(--c-text-2);
+	}
+
+	.lyric-line.active .lyric-trans {
+		color: var(--c-text-1);
 	}
 }
 

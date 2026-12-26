@@ -14,6 +14,7 @@
 const RING_CIRCUMFERENCE = 2 * Math.PI * 18
 
 const route = useRoute()
+const colorMode = useColorMode()
 const musicStore = useMusicStore()
 const layoutStore = useLayoutStore()
 const { sidebarCollapsed, collapseReady } = storeToRefs(layoutStore)
@@ -37,6 +38,10 @@ const wideViewport = useMediaQuery('(min-width: 46rem)')
 const lyricsOpen = ref(true)
 
 const isMusicPage = computed(() => route.path === '/music')
+const isLight = ref(true)
+watch(colorMode, (value) => {
+	isLight.value = value !== 'dark'
+})
 
 // ---------- 停靠：左栏收起时滑到右下角 ----------
 
@@ -319,6 +324,7 @@ function onPointerDown(event: PointerEvent) {
 // ---------- 生命周期 ----------
 
 onMounted(() => {
+	isLight.value = colorMode.value !== 'dark'
 	if (!wideViewport.value)
 		lyricsOpen.value = false
 	// /music 页面自己负责初始化，避免两边同时拉歌单
@@ -364,6 +370,7 @@ watch(() => route.fullPath, () => closePanel())
 		'dock-enter-right': dockPhase === 'enter' && dockMovingTo,
 		'dock-enter-left': dockPhase === 'enter' && !dockMovingTo,
 		'lyric-hidden': !stripVisible,
+		'is-light': isLight,
 	}"
 	:style="rootStyle"
 >
@@ -618,6 +625,37 @@ watch(() => route.fullPath, () => closePanel())
 	pointer-events: none;
 }
 
+// 浅色主题：把封面色彩混进半透明白底，压成更浅的粉彩，深色歌词与主色蓝字才够清楚
+.music-player.is-light {
+	.capsule {
+		background:
+			linear-gradient(
+				118deg,
+				color-mix(in srgb, var(--cover-a, #4A6AB0) 30%, var(--c-bg)) 0%,
+				color-mix(in srgb, var(--cover-b, #8A5FA8) 22%, var(--c-bg)) 55%,
+				var(--c-bg) 100%
+			);
+	}
+
+	.capsule-art {
+		opacity: 0.22;
+	}
+
+	.capsule-veil {
+		background:
+			linear-gradient(
+				112deg,
+				color-mix(in srgb, var(--cover-a, #4A6AB0) 16%, transparent) 0%,
+				color-mix(in srgb, var(--c-bg) 66%, transparent) 52%,
+				color-mix(in srgb, var(--c-bg) 86%, transparent) 100%
+			);
+	}
+
+	.capsule-progress {
+		background-color: color-mix(in srgb, var(--c-text-2) 16%, transparent);
+	}
+}
+
 .capsule-cover,
 .capsule-play {
 	display: grid;
@@ -799,7 +837,12 @@ watch(() => route.fullPath, () => closePanel())
 		-webkit-background-clip: text;
 		background-clip: text;
 		background-image:
-			linear-gradient(100deg, #FFF 0%, #E8F1FF 34%, var(--c-primary) 82%),
+			linear-gradient(
+				100deg,
+				var(--c-text-1) 0%,
+				color-mix(in srgb, var(--c-text-1) 55%, var(--c-primary)) 34%,
+				var(--c-primary) 82%
+			),
 			linear-gradient(var(--strip-base), var(--strip-base));
 		background-repeat: no-repeat;
 		background-size: 0% 100%, 100% 100%;
@@ -811,7 +854,7 @@ watch(() => route.fullPath, () => closePanel())
 
 .strip-trans {
 	display: block;
-	opacity: 0.72;
+	opacity: 0.8;
 	width: max-content;
 	max-width: 100%;
 	font-size: 0.72em;
@@ -823,10 +866,11 @@ watch(() => route.fullPath, () => closePanel())
 .strip-empty {
 	display: block;
 	overflow: hidden;
+	opacity: 0.85;
 	font-size: 0.78em;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	color: var(--c-text-3);
+	color: var(--c-text-2);
 }
 
 // 现代浏览器只裁水平方向：文字纵向完整显示，避免歌词被切掉半截
@@ -838,6 +882,7 @@ watch(() => route.fullPath, () => closePanel())
 
 .mini-countdown {
 	font-size: 1.35rem;
+	color: var(--c-primary);
 }
 
 .capsule-dots {
@@ -845,6 +890,7 @@ watch(() => route.fullPath, () => closePanel())
 	position: relative;
 	width: 100%;
 	font-size: 1.65rem;
+	color: var(--c-primary);
 }
 
 // 胶囊下方的细进度线：宽度随胶囊伸缩，由 CSS 过渡抹平 4Hz 的更新粒度

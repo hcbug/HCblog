@@ -430,7 +430,7 @@ function setTab(open: boolean) {
 	}
 
 	&.active {
-		background-color: var(--ld-bg-active);
+		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 	}
 }
@@ -508,7 +508,7 @@ function setTab(open: boolean) {
 	}
 
 	&.active {
-		background-color: var(--ld-bg-active);
+		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 	}
 }
@@ -553,7 +553,7 @@ function setTab(open: boolean) {
 			linear-gradient(
 				to right,
 				var(--c-primary) var(--volume-p, 0%),
-				color-mix(in srgb, var(--c-text-3) 32%, transparent) var(--volume-p, 0%)
+				color-mix(in srgb, var(--c-text-2) 24%, transparent) var(--volume-p, 0%)
 			);
 	}
 
@@ -572,7 +572,7 @@ function setTab(open: boolean) {
 	&::-moz-range-track {
 		height: 0.22rem;
 		border-radius: 1rem;
-		background-color: color-mix(in srgb, var(--c-text-3) 32%, transparent);
+		background-color: color-mix(in srgb, var(--c-text-2) 24%, transparent);
 	}
 
 	&::-moz-range-progress {
@@ -731,7 +731,7 @@ function setTab(open: boolean) {
 
 	&.active {
 		box-shadow: var(--box-shadow-1);
-		background-color: var(--ld-bg-active);
+		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 	}
 

@@ -115,7 +115,7 @@ onBeforeUnmount(() => {
 	}
 
 	&.active {
-		background-color: var(--ld-bg-active);
+		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 	}
 }

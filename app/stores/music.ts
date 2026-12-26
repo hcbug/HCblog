@@ -58,8 +58,10 @@ const STORAGE_VOLUME = 'music-player.volume'
 const STORAGE_PROGRESS = 'music-player.progress'
 // v2：默认值改为「注音、翻译关闭，歌词特效开启」；换 key 让旧版保存的默认值不再覆盖新默认
 const STORAGE_SETTINGS = 'music-player.settings.v2'
-/** 与 server/api/meting.get.ts 的 CACHE_TTL 保持一致：改完歌单最多 5 分钟生效 */
-const CACHE_TTL = 5 * 60 * 1000
+/** 歌单缓存 1 天（服务端 meting 缓存同步为 1 天）：不常更新歌单，减少重复抓取 */
+const CACHE_TTL = 24 * 60 * 60 * 1000
+/** 上次播放的歌与进度保留 1 天；再次打开博客自动续播，不用重新选歌 */
+const PROGRESS_TTL = 24 * 60 * 60 * 1000
 const DEFAULT_SETTINGS: MusicSettings = { effects: true, translate: false, phonetic: false, serif: false, comments: true }
 
 export function formatMusicTime(sec: number): string {
@@ -395,7 +397,7 @@ export const useMusicStore = defineStore('music', () => {
 		fetchingPlaylist = (async () => {
 			try {
 				if (!force) {
-					const cached = readJson<Song[]>(sessionStorage, playlistCacheKey.value)
+					const cached = readJson<Song[]>(localStorage, playlistCacheKey.value)
 					if (cached?.length) {
 						songs.value = cached
 						status.value = 'ready'
@@ -412,7 +414,7 @@ export const useMusicStore = defineStore('music', () => {
 				if (!list.length)
 					throw new Error('歌单为空')
 				songs.value = list
-				writeJson(sessionStorage, playlistCacheKey.value, list)
+				writeJson(localStorage, playlistCacheKey.value, list)
 				status.value = 'ready'
 			}
 			catch (e) {
@@ -1085,7 +1087,7 @@ export const useMusicStore = defineStore('music', () => {
 	function restoreProgress() {
 		try {
 			const saved = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) ?? 'null') as { songId?: string, time?: number, at?: number } | null
-			if (!saved?.songId || Date.now() - (saved.at ?? 0) > 2 * 60 * 60 * 1000)
+			if (!saved?.songId || Date.now() - (saved.at ?? 0) > PROGRESS_TTL)
 				return
 			const index = songs.value.findIndex(song => song.id === saved.songId)
 			if (index < 0)
