@@ -288,6 +288,11 @@ watch(stripBox, (box) => {
 	stripObserver.observe(box)
 }, { flush: 'post' })
 
+// 切换衬线字体后胶囊歌词字宽会变：重新按当前字对齐滚动位置
+watch(() => settings.value.serif, () => {
+	requestAnimationFrame(() => applyStripScroll(musicStore.wordIndex))
+}, { flush: 'post' })
+
 // 胶囊宽度变化（歌词条显隐、切歌换字宽）时同步停靠偏移
 watch(rootEl, (el) => {
 	capsuleObserver?.disconnect()
@@ -429,7 +434,7 @@ watch(() => route.fullPath, () => closePanel())
 				@click="togglePanel"
 			>
 				<BlogMusicCountdownDots v-if="musicStore.countdown.active" class="capsule-dots" />
-				<span v-else-if="currentLine" ref="strip-box" class="strip-box" :class="{ 'effects-on': settings.effects }">
+				<span v-else-if="currentLine" ref="strip-box" class="strip-box" :class="{ 'effects-on': settings.effects, 'is-serif': settings.serif }">
 					<span ref="strip-line" class="strip-line lyric-line active" :class="`fx-${musicStore.currentEffect.kind}`">
 						<span :key="musicStore.lrcIndex" class="lyric-anim">
 							<template v-if="currentLine.words.length">
@@ -797,8 +802,15 @@ watch(() => route.fullPath, () => closePanel())
 	min-height: 1.2em;
 }
 
+// 衬线字体开关同步到胶囊歌词（与小窗/沉浸页保持一致）
+.strip-box.is-serif {
+	font-family: var(--font-serif, "Noto Serif SC", "Songti SC", serif);
+	letter-spacing: 0.015em;
+}
+
 .strip-line {
 	--strip-base: var(--c-text-1);
+	--word-base: var(--strip-base);
 	--line-scale: 1;
 	--strip-x: 0px;
 
@@ -831,24 +843,9 @@ watch(() => route.fullPath, () => closePanel())
 		color: var(--c-primary);
 	}
 
-	// 正在唱的字：双层背景「主色填充 + 基础色」逐字推进；字形就是蒙版，不会像伪元素那样偏移
+	// 正在唱的字：与歌词舞台共用同一套「整字颜色渐变填充」，不再用横向扫描遮罩
 	.strip-word.current {
-		/* stylelint-disable-next-line property-no-vendor-prefix */
-		-webkit-background-clip: text;
-		background-clip: text;
-		background-image:
-			linear-gradient(
-				100deg,
-				var(--c-text-1) 0%,
-				color-mix(in srgb, var(--c-text-1) 55%, var(--c-primary)) 34%,
-				var(--c-primary) 82%
-			),
-			linear-gradient(var(--strip-base), var(--strip-base));
-		background-repeat: no-repeat;
-		background-size: 0% 100%, 100% 100%;
-		color: transparent;
-		animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
-		-webkit-text-fill-color: transparent;
+		animation: lyric-word-tint var(--word-dur, 0.3s) linear forwards;
 	}
 }
 
@@ -984,7 +981,7 @@ watch(() => route.fullPath, () => closePanel())
 	}
 
 	.strip-word.current {
-		background-size: 100% 100%, 100% 100%;
+		color: var(--c-primary);
 		animation: none;
 	}
 }

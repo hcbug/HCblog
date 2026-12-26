@@ -552,16 +552,6 @@
 	}
 }
 
-@keyframes lyric-word-fill {
-	from {
-		background-size: 0% 100%, 100% 100%;
-	}
-
-	to {
-		background-size: 100% 100%, 100% 100%;
-	}
-}
-
 // 歌词舞台的「填充」：整字颜色从底色柔和过渡到主色（时间上的渐变，不是横向扫描）
 @keyframes lyric-word-tint {
 	from {

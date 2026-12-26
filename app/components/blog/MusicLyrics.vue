@@ -2,8 +2,8 @@
 /**
  * 沉浸式歌词舞台：逐字高亮 + 13 种情绪演出 + 弹簧滚动 + 自由滑动。
  *
- * - 逐字填充用「双层背景 + background-clip:text」按当前字时值推进 background-size，
- *   文字本身就是字形蒙版，填充与原来的字严格对齐（不会向下偏移）；
+ * - 逐字填充在字的时值内把颜色从底色平滑填成主色，并放大到 1.1 后保持（不回落）；
+ *   不再用 background-size 的横向扫描遮罩；
  * - 滚动用 app/utils/spring.ts 的二阶弹簧，换行时带一点拉伸回弹；
  *   用户主动滚动时让出控制权（此时取消虚化方便看清），停手一会儿后自动跟回当前行；
  * - 行级演出（放大/心跳/波浪/颤音/呐喊/柔光/流光/由虚到实/消散/破碎/约定/聚光灯）
@@ -186,6 +186,11 @@ function karaokePercent(index: number): string {
 	const end = Math.max(first + 0.2, last.start + last.dur)
 	const ratio = (currentSec.value - first) / (end - first)
 	return `${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%`
+}
+
+/** 英文/拉丁词：放大后需要额外词距，避免相邻词被放大后的字形盖住 */
+function isLatinWord(text: string): boolean {
+	return /[a-z]/i.test(text)
 }
 
 // 前奏导语与尾奏热评：AI 写的一句短句，只在对应段落出现
@@ -464,6 +469,7 @@ onBeforeUnmount(() => {
 									class="lyric-word"
 									:class="[
 										{
+											'is-latin': isLatinWord(word.text),
 											'sung': index < activeIndex || (index === activeIndex && wi < wordIndex),
 											'current': index === activeIndex && wi === wordIndex,
 											'is-long': isLongWord(index, wi, word.dur),
@@ -555,11 +561,12 @@ onBeforeUnmount(() => {
 
 	position: relative;
 	opacity: var(--line-opacity);
-	margin: 0.36em 0;
+	margin: 0.42em 0;
 	padding: 0.34em 0.6em 0.34em 1em;
 	border-radius: 0.7em;
-	font-size: 1.06em;
-	line-height: 1.55;
+	font-size: 1.12em;
+	letter-spacing: 0.01em;
+	line-height: 1.6;
 	text-wrap: balance;
 	color: var(--c-text-2);
 	transform: scale(var(--line-scale));
@@ -721,6 +728,7 @@ onBeforeUnmount(() => {
 	.lyric-word {
 		display: inline-block;
 		position: relative;
+		margin-inline: 0.1em;
 		white-space: pre;
 		transition:
 			color 0.24s ease,
@@ -729,18 +737,24 @@ onBeforeUnmount(() => {
 		scale: 1;
 		translate: 0 0;
 
+		// 拉丁词比汉字长得多：放大 1.1 后两侧会各探出约 5% 词宽，英文的词间空格会被吃掉；
+		// 给拉丁词留更宽的词距（汉字 0.1em / 拉丁词 0.24em），放大的词也不会挤在一起
+		&.is-latin {
+			margin-inline: 0.24em;
+		}
+
 		&.sung {
 			color: var(--c-primary);
 
 			/* 唱过的字保持抬起、放大，不回落到基线（唱到放大，唱过不缩） */
-			scale: 1.12;
+			scale: 1.1;
 			translate: 0 -0.075em;
 		}
 
 		// 唱到的字：颜色从底色渐变填充到主色，同时放大；不再用横向扫描的遮罩
 		&.current {
 			animation: lyric-word-tint var(--word-dur, 0.3s) linear forwards;
-			scale: 1.12;
+			scale: 1.1;
 			translate: 0 -0.075em;
 		}
 	}
@@ -990,10 +1004,10 @@ onBeforeUnmount(() => {
 	.lyric-line {
 		--line-opacity: 0.5;
 
-		margin: 0.12em 0;
+		margin: 0.16em 0;
 		padding: 0.2em 0.36em;
-		font-size: 0.94em;
-		line-height: 1.45;
+		font-size: 1em;
+		line-height: 1.5;
 		filter: blur(0.75px);
 
 		&::before {
