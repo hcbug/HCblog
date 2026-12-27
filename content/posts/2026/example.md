@@ -725,7 +725,7 @@ pyftsubset ./AlimamaFangYuanTi.ttf --text=Header文本 --flavor=woff2
 ````
 :::
 
-### Hdr（HDR 文字与 HDR 图片）
+### Hdr
 
 ::tab{:tabs='["组件","语法"]'}
 #tab1
@@ -763,6 +763,7 @@ light: true
 ---
 ::
 ```
+::
 
 ### Key
 
