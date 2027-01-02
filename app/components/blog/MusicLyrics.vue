@@ -765,9 +765,9 @@ onBeforeUnmount(() => {
 		display: inline-block;
 		position: relative;
 		white-space: pre;
-		transition:
-			color 0.24s ease,
-			translate 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+
+		// 颜色不能做过渡：current 的透明字色与 sung 的主色之间插值，会在交接瞬间闪黑/发暗
+		transition: translate 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 		translate: 0 0;
 
 		&.sung {

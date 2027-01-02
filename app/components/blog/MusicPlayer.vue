@@ -1131,7 +1131,6 @@ watch(() => route.fullPath, () => closePanel())
 
 	.strip-word {
 		white-space: pre;
-		transition: color 0.2s;
 	}
 
 	// 唱过的字：主色
