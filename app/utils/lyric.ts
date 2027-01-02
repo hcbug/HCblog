@@ -176,6 +176,7 @@ const PERFORMANCE_TAG_RE = /^\s*[（(](?:合|合唱|齐唱|全体|众人|伴唱|
 interface TimedText {
 	time: number
 	text: string
+	trans?: string
 }
 
 function isSpeakerName(name: string): boolean {
@@ -259,16 +260,19 @@ export function parseLrcWithWords(lrc: string, tlyric?: string, romalrc?: string
 		}
 	}
 	rawLines.sort((a, b) => a.time - b.time)
+	// 合并型 LRC（meting 的 type=lrc 回退）会把翻译用括号拼在原文后面；有独立 tlyric 时不用拆
+	const rows = tlyric?.trim() ? rawLines : splitInlineTranslations(rawLines)
 
 	// 时长按原始行距算：删掉整行的「洛天依：」之后，前一句仍应在标记的时间收尾
-	const timed = rawLines.map((line, index) => {
-		const nextTime = rawLines[index + 1]?.time ?? line.time + 8
+	const timed = rows.map((line, index) => {
+		const nextTime = rows[index + 1]?.time ?? line.time + 8
 		const dur = Math.min(Math.max(nextTime - line.time, 0.4), 8)
 		return { ...line, dur }
 	})
-	const lines = stripSpeakerLabels(timed).map(({ time, text, dur }) => ({
+	const lines = stripSpeakerLabels(timed).map(({ time, text, dur, trans }) => ({
 		time,
 		text,
+		...(trans ? { trans } : {}),
 		words: synthesizeWords(text, time, dur),
 	}))
 	return attachSidecars(lines, tlyric, romalrc)
@@ -295,6 +299,69 @@ const CJK_CHAR_RE = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/
 const SINGLE_LATIN_NAME_RE = /^[A-Z][A-Z0-9.'’·-]{0,20}$/i
 /** 区分大小写的英文艺人名行（Ronghao / Gigi），用于摘掉对唱歌词里的声部标记 */
 const LATIN_NAME_LINE_RE = /^[A-Z][A-Za-z0-9.'’·-]{0,20}$/
+
+const INLINE_TRANS_RE = /^(.*?)[（(]([^()（）]+)[）)]\s*$/u
+const KANA_CHAR_RE = /[\u3040-\u30FF]/
+const HAN_CHAR_RE = /[\u3400-\u9FFF\uAC00-\uD7AF]/
+const LATIN_CHAR_RE = /[a-z]/i
+
+function splitInlineTranslation(text: string): { text: string, trans: string } | null {
+	const match = text.match(INLINE_TRANS_RE)
+	if (!match)
+		return null
+	const base = match[1]?.trim() ?? ''
+	const trans = match[2]?.trim() ?? ''
+	if (!base || !trans || base === trans)
+		return null
+	if (!/[a-z\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/i.test(trans))
+		return null
+	return { text: base, trans }
+}
+
+/**
+ * 拆分合并型 LRC 里的内联翻译：`君は超主人公 (你就是超级主角)` → `君は超主人公` + `trans`。
+ * 一些 meting 实例的 type=lrc 会把 tlyric 直接括号拼进原文。
+ *
+ * 只把「换书写系统且像整句翻译」的括号尾注当译文：
+ * 日/英文原文 + 中文译文（至少两个汉字），或中/日文原文 + 成句英文译文；
+ * 普通歌词里的 `(Oh yeah)`、`（笑）` 等短语气词不会被误拆。
+ */
+export function splitInlineTranslations<T extends { text: string }>(rows: T[]): (T & { trans?: string })[] {
+	const candidates = rows.map(row => splitInlineTranslation(row.text))
+	let lyricCount = 0
+	let strong = 0
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i]!
+		if (isCreditLine(row.text))
+			continue
+		lyricCount++
+		const found = candidates[i]
+		if (!found)
+			continue
+		const baseKana = KANA_CHAR_RE.test(found.text)
+		const baseHan = HAN_CHAR_RE.test(found.text)
+		const baseLatin = LATIN_CHAR_RE.test(found.text)
+		const transLatin = LATIN_CHAR_RE.test(found.trans)
+		const hanCount = found.trans.match(/[\u3400-\u9FFF\uAC00-\uD7AF]/g)?.length ?? 0
+		const latinWords = found.trans.match(/[a-z]{2,}/gi)?.length ?? 0
+		const latinLetters = found.trans.replace(/[^a-z]/gi, '').length
+		// 中文译文：原文带假名或拉丁字母（日文/英文歌），且译文至少两个汉字
+		const chineseTrans = hanCount >= 2 && (baseKana || baseLatin)
+		// 英文译文：仅当它像一句完整的话（至少 3 个词、12 个字母），不是 (Oh yeah) 这种垫词
+		const englishTrans = transLatin && latinWords >= 3 && latinLetters >= 12 && (baseKana || baseHan)
+		const switched = chineseTrans || englishTrans
+		if (switched)
+			strong++
+	}
+	if (strong < 2 || strong < Math.ceil(lyricCount * 0.08))
+		return rows as (T & { trans?: string })[]
+	return rows.map((row, index) => {
+		const found = candidates[index]
+		if (!found || isCreditLine(row.text))
+			return row
+		return { ...row, text: found.text, trans: (row as { trans?: string }).trans ?? found.trans }
+	})
+}
 
 /**
  * 把翻译行 / 罗马音按时间就近贴到主歌词上（YRC 与 LRC 两条路径共用）。
@@ -352,7 +419,9 @@ export function attachSidecars(lines: LrcLine[], tlyric?: string, romalrc?: stri
 	const handledRoma = new Set<number>()
 	const splitRoma = new Map<number, string>()
 	if (originLrc && cleanRoma.length && body.length) {
-		const origin = stripSpeakerLabels(parseLrcPlain(originLrc))
+		const plainOrigin = parseLrcPlain(originLrc)
+		// 合并型 LRC 的括号译文不是演唱内容，按字位切罗马音前先摘掉
+		const origin = stripSpeakerLabels(tlyric?.trim() ? plainOrigin : splitInlineTranslations(plainOrigin))
 			.filter(item => !(hasCjk && (LATIN_NAME_LINE_RE.test(item.text.trim()) || singerTags.has(item.text.trim()))))
 		const cjkChars = (text: string) => [...text].filter(ch => CJK_RE.test(ch))
 		const pickAtTime = (time: number): PlainLyricLine | undefined => {
@@ -428,23 +497,41 @@ export function attachSidecars(lines: LrcLine[], tlyric?: string, romalrc?: stri
 
 /** 作词/作曲/编曲之类的信息行：不是歌词，不该出现在歌词舞台 */
 const CREDIT_ROLE_RE = /作词|作詞|作曲|编曲|編曲|制作人|製作人?|制作|出品|监制|監製|总监制|发行|發行|录音|錄音|混音|母带|母帶|吉他|贝斯|貝斯|鼓手?|键盘|鍵盤|弦乐|弦樂|和声|和聲|和音|伴唱|配唱|人声|人聲|调校|調校|调教|調教|后期|後期|剪辑|剪輯|动画|動畫|曲绘|曲繪|插画|插畫|立绘|立繪|画师|畫師|视觉|視覺|封面|摄影|攝影|设计|設計|美术|美術|字幕|翻译|翻譯|校对|校對|顾问|顧問|策划|策劃|企划|企劃|统筹|統籌|推广|推廣|宣发|宣發|营销|營銷|鸣谢|鳴謝|感谢|感謝|致谢|致謝|原唱|翻唱|演唱|录制|錄製|拍摄|拍攝|场地|場地|邮箱|郵箱|OP|SP|Producer|Composer|Arranger|Lyricist|Mixing|Mastering|Recording|Vocal|Guitar|Bass|Drums|Keyboard|Strings|Artwork|Illustration|Design|Animation|Director|Camera|Cinematograph/i
+/** 缩写职务名：词/曲/编、词曲编、调、混、PV…（《自由落体》就用这种写法） */
+const CREDIT_ABBR_RE = /^(?:[词詞曲编編调調混录錄唱演母鼓琴弦吉贝貝和声聲音译譯绘繪画畫]{1,6}|PV|MV|OP|SP|ED|BGM)$/i
+/** 补充的完整职务名（常见但未收进上表） */
+const CREDIT_ROLE_EXTRA_RE = /音频|音頻|编辑|編輯|工程师|工程師|助理|制片|製片|执行|執行|联合出品|聯合出品|联合制作|聯合製作|音乐制作|音樂製作|音乐总监|音樂總監|音乐出品|音樂出品|音乐监制|音樂監製|Music by|Music Production|Lyrics|Arranged|Mixed|Mastered|Produced|Vocals|Engineer|Publishing|Label|Management|A&R/i
+/** 纯分隔线：—————— / ---- / ====，不是歌词 */
+const SEPARATOR_ONLY_RE = /^[\s\-—–_=~·•*＊#]+$/u
 /** 一行开头的「角色/工种：」前缀，长度有限，避免把带冒号的完整歌词误判成署名 */
 const CREDIT_PREFIX_RE = /^([^：:\n]{1,32}?)\s*[:：]/
 const TRAILING_CREDIT_RE = /^(?:未经许可|未经授权|版权所有|本歌曲|本专辑|禁止|特别鸣谢|鸣谢|暂无歌词|纯音乐|请欣赏|OP\s*[:：]|SP\s*[:：])/i
 /** 平台企划 / 版权说明之类的无冒号尾注 */
 const METADATA_BLOCK_RE = /^(?:(?:网易云音乐|网易云|网易子弹|QQ音乐|酷狗音乐|酷我音乐|咪咕音乐|抖音|快手|哔哩哔哩|bilibili|微博|微信公众号|小红书).{0,60}(?:企划|计划|出品|发行|Vol\.?|合作|呈现|独家|扶持|投稿)|.{0,20}\bVol\.\s*\d+|期待下一个[^，。！？]{0,12}(?:传说|你)|.*(?:欢迎投稿|投稿邮箱|长期扶持))/i
 
+function isCreditRole(role: string): boolean {
+	const value = role.trim()
+	if (!value)
+		return false
+	if (CREDIT_ROLE_RE.test(value) || CREDIT_ROLE_EXTRA_RE.test(value))
+		return true
+	const parts = value.split(/[/／、,，&+＋\s]+/u).filter(Boolean)
+	return parts.length > 0 && parts.every(part => CREDIT_ABBR_RE.test(part))
+}
+
 function isCreditLine(text: string): boolean {
 	const value = text.trim()
 	if (!value)
 		return true
+	if (value.length >= 2 && SEPARATOR_ONLY_RE.test(value))
+		return true
 	if (TRAILING_CREDIT_RE.test(value) || METADATA_BLOCK_RE.test(value))
 		return true
-	// 单字缩写：词：/ 曲：/ 编：/ 鼓：
-	if (/^[词曲编鼓]\s*[:：]/.test(value))
+	// 单字缩写：词：/ 曲：/ 编：/ 调：/ 混：/ 鼓：
+	if (/^[词詞曲编編调調混录錄唱演鼓]\s*[:：]/u.test(value))
 		return true
 	const prefix = value.match(CREDIT_PREFIX_RE)?.[1]
-	return !!prefix && CREDIT_ROLE_RE.test(prefix)
+	return !!prefix && isCreditRole(prefix)
 }
 
 /**

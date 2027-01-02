@@ -637,6 +637,19 @@ useIntervalFn(() => {
 					@close-mv="closeCoverMv"
 				/>
 			</div>
+
+			<BlogMusicStageControls
+				v-if="!isMobile && showCover"
+				side
+				:needs-gesture="needsGesture"
+				:audio-failed="audioFailed"
+				:cover-visible="coverVisible"
+				:lyrics-visible="lyricsVisible"
+				@open-playlist="openPlaylist"
+				@toggle-cover="toggleCover"
+				@toggle-lyrics="toggleLyrics"
+				@share="share"
+			/>
 		</section>
 
 		<section
@@ -688,6 +701,7 @@ useIntervalFn(() => {
 	</h1>
 
 	<BlogMusicStageControls
+		v-if="isMobile || !showCover"
 		:needs-gesture="needsGesture"
 		:audio-failed="audioFailed"
 		:cover-visible="coverVisible"
@@ -855,13 +869,18 @@ useIntervalFn(() => {
 .stage-cover-col {
 	display: flex;
 	flex: 0 0 var(--cover-col-w);
+	flex-direction: column;
 	align-items: center;
 	justify-content: center;
+	gap: clamp(0.9rem, 2.4vh, 1.6rem);
+	overflow-y: auto;
 	min-width: 0;
 	min-height: 0;
+	padding-block: clamp(0.5rem, 2vh, 1.5rem) 0;
 	transition:
 		flex-basis 0.45s cubic-bezier(0.22, 1, 0.36, 1),
 		flex-grow 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+	scrollbar-width: none;
 }
 
 .music-page.is-cover-hidden .stage-cover-col {
@@ -871,6 +890,7 @@ useIntervalFn(() => {
 .cover-slot {
 	width: 100%;
 	max-width: min(100%, 25rem);
+	margin-block: auto;
 	transition: opacity 0.35s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 

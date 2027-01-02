@@ -16,15 +16,6 @@ const { songs, playing, status } = storeToRefs(store)
 
 /** 搜索：歌名 / 别名 / 歌手 / 歌曲 id / 序号 */
 const query = ref('')
-const sleepMinutes = ref(0)
-function setSleep(event: Event) {
-	sleepMinutes.value = Number((event.target as HTMLSelectElement).value)
-	store.setSleepTimer(sleepMinutes.value)
-}
-watch(() => store.sleepDeadline, (deadline) => {
-	if (!deadline)
-		sleepMinutes.value = 0
-})
 const filteredSongs = computed(() => {
 	const keyword = query.value.trim().toLowerCase()
 	const rows = songs.value.map(song => ({ song, index: songs.value.findIndex(x => x.id === song.id) }))
@@ -135,15 +126,6 @@ function pickSong(id: string) {
 			>
 		</label>
 
-		<div class="sleep-controls">
-			<label>睡眠定时
-				<select aria-label="睡眠定时" :value="sleepMinutes" @change="setSleep">
-					<option :value="0">关闭</option>
-					<option v-for="minutes in [15, 30, 45, 60, 90]" :key="minutes" :value="minutes">{{ minutes }} 分钟</option>
-				</select>
-			</label>
-			<small v-if="store.sleepDeadline">到 {{ new Date(store.sleepDeadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} 暂停</small>
-		</div>
 		<div v-if="songs.length" ref="playlistBody" class="playlist-body scrollbar-hidden">
 			<button
 				v-for="row in filteredSongs"
@@ -189,23 +171,6 @@ function pickSong(id: string) {
 </template>
 
 <style lang="scss" scoped>
-.sleep-controls {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-	padding: 0.75rem 1rem;
-	color: #DDD;
-
-	select {
-		margin-inline-start: 0.5rem;
-		padding: 0.3rem;
-		border-radius: 0.4rem;
-		background: #252735;
-		color: #EEE;
-	}
-}
-
 .playlist-mask {
 	position: fixed;
 	inset: 0;

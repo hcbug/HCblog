@@ -2,8 +2,8 @@
 /**
  * 沉浸式歌词舞台：逐字高亮 + 13 种情绪演出 + 弹簧滚动 + 自由滑动。
  *
- * - 逐字填充在字的时值内把颜色从底色平滑填成主色，并放大到 1.1 后保持（不回落）；
- *   不再用 background-size 的横向扫描遮罩；
+ * - 逐字填充在字的时值内把整字用字内的白→主色渐变填满（不再横向扫描），
+ *   唱过只略微抬高、不放大字形；
  * - 滚动用 app/utils/spring.ts 的二阶弹簧，换行时带一点拉伸回弹；
  *   用户主动滚动时让出控制权（此时取消虚化方便看清），停手一会儿后自动跟回当前行；
  * - 行级演出（放大/心跳/波浪/颤音/呐喊/柔光/流光/由虚到实/消散/破碎/约定/聚光灯）
@@ -186,11 +186,6 @@ function karaokePercent(index: number): string {
 	const end = Math.max(first + 0.2, last.start + last.dur)
 	const ratio = (currentSec.value - first) / (end - first)
 	return `${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%`
-}
-
-/** 英文/拉丁词：放大后需要额外词距，避免相邻词被放大后的字形盖住 */
-function isLatinWord(text: string): boolean {
-	return /[a-z]/i.test(text)
 }
 
 // 前奏导语与尾奏热评：AI 写的一句短句，只在对应段落出现
@@ -469,7 +464,6 @@ onBeforeUnmount(() => {
 									class="lyric-word"
 									:class="[
 										{
-											'is-latin': isLatinWord(word.text),
 											'sung': index < activeIndex || (index === activeIndex && wi < wordIndex),
 											'current': index === activeIndex && wi === wordIndex,
 											'is-long': isLongWord(index, wi, word.dur),
@@ -561,12 +555,11 @@ onBeforeUnmount(() => {
 
 	position: relative;
 	opacity: var(--line-opacity);
-	margin: 0.42em 0;
+	margin: 0.36em 0;
 	padding: 0.34em 0.6em 0.34em 1em;
 	border-radius: 0.7em;
-	font-size: 1.12em;
-	letter-spacing: 0.01em;
-	line-height: 1.6;
+	font-size: 1.25em;
+	line-height: 1.55;
 	text-wrap: balance;
 	color: var(--c-text-2);
 	transform: scale(var(--line-scale));
@@ -724,38 +717,41 @@ onBeforeUnmount(() => {
 		position: relative;
 	}
 
-	// 逐字：唱到的字从底色平滑「填」成主色并略微放大；唱过保持放大，不回落
+	// 逐字：唱到的字用字内渐变「填」满并略微抬高；唱过保持抬起，不再放大字形
 	.lyric-word {
 		display: inline-block;
 		position: relative;
-		margin-inline: 0.1em;
 		white-space: pre;
 		transition:
 			color 0.24s ease,
-			scale 0.28s cubic-bezier(0.22, 1, 0.36, 1),
 			translate 0.3s cubic-bezier(0.22, 1, 0.36, 1);
-		scale: 1;
 		translate: 0 0;
-
-		// 拉丁词比汉字长得多：放大 1.1 后两侧会各探出约 5% 词宽，英文的词间空格会被吃掉；
-		// 给拉丁词留更宽的词距（汉字 0.1em / 拉丁词 0.24em），放大的词也不会挤在一起
-		&.is-latin {
-			margin-inline: 0.24em;
-		}
 
 		&.sung {
 			color: var(--c-primary);
 
-			/* 唱过的字保持抬起、放大，不回落到基线（唱到放大，唱过不缩） */
-			scale: 1.1;
+			/* 唱过的字保持略微抬高，不回落 */
 			translate: 0 -0.075em;
 		}
 
-		// 唱到的字：颜色从底色渐变填充到主色，同时放大；不再用横向扫描的遮罩
+		// 唱到的字：整字被白→主色的渐变填满（字形内部渐变），按字的时值渐显填充
 		&.current {
-			animation: lyric-word-tint var(--word-dur, 0.3s) linear forwards;
-			scale: 1.1;
+			/* stylelint-disable-next-line property-no-vendor-prefix */
+			-webkit-background-clip: text;
+			background-clip: text;
+			background-image:
+				linear-gradient(
+					100deg,
+					color-mix(in srgb, var(--word-base) var(--word-fill), transparent) 0%,
+					color-mix(in srgb, color-mix(in srgb, var(--word-base) 45%, var(--c-primary)) var(--word-fill), transparent) 38%,
+					color-mix(in srgb, var(--c-primary) var(--word-fill), transparent) 82%
+				),
+				linear-gradient(var(--word-base), var(--word-base));
+			background-size: 100% 100%;
+			color: transparent;
+			animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
 			translate: 0 -0.075em;
+			-webkit-text-fill-color: transparent;
 		}
 	}
 
@@ -1004,10 +1000,10 @@ onBeforeUnmount(() => {
 	.lyric-line {
 		--line-opacity: 0.5;
 
-		margin: 0.16em 0;
+		margin: 0.12em 0;
 		padding: 0.2em 0.36em;
-		font-size: 1em;
-		line-height: 1.5;
+		font-size: 1.08em;
+		line-height: 1.45;
 		filter: blur(0.75px);
 
 		&::before {
@@ -1159,7 +1155,6 @@ onBeforeUnmount(() => {
 	}
 
 	.lyric-word.current {
-		color: var(--c-primary);
 		animation: none;
 	}
 }

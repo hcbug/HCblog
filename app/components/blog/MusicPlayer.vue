@@ -843,9 +843,23 @@ watch(() => route.fullPath, () => closePanel())
 		color: var(--c-primary);
 	}
 
-	// 正在唱的字：与歌词舞台共用同一套「整字颜色渐变填充」，不再用横向扫描遮罩
+	// 正在唱的字：与歌词舞台共用同一套「字内渐变填充」（白→主色），按字的时值渐显
 	.strip-word.current {
-		animation: lyric-word-tint var(--word-dur, 0.3s) linear forwards;
+		/* stylelint-disable-next-line property-no-vendor-prefix */
+		-webkit-background-clip: text;
+		background-clip: text;
+		background-image:
+			linear-gradient(
+				100deg,
+				color-mix(in srgb, var(--word-base) var(--word-fill), transparent) 0%,
+				color-mix(in srgb, color-mix(in srgb, var(--word-base) 45%, var(--c-primary)) var(--word-fill), transparent) 38%,
+				color-mix(in srgb, var(--c-primary) var(--word-fill), transparent) 82%
+			),
+			linear-gradient(var(--word-base), var(--word-base));
+		background-size: 100% 100%;
+		color: transparent;
+		animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
+		-webkit-text-fill-color: transparent;
 	}
 }
 
@@ -981,7 +995,6 @@ watch(() => route.fullPath, () => closePanel())
 	}
 
 	.strip-word.current {
-		color: var(--c-primary);
 		animation: none;
 	}
 }

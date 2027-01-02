@@ -98,21 +98,6 @@ export const useMusicStore = defineStore('music', () => {
 	const appConfig = useAppConfig()
 	const config = appConfig.music
 
-	const sleepDeadline = ref(0)
-	let sleepTimer: ReturnType<typeof setTimeout> | undefined
-	function setSleepTimer(minutes: number) {
-		if (sleepTimer)
-			clearTimeout(sleepTimer)
-		sleepDeadline.value = 0
-		if (!Number.isFinite(minutes) || minutes <= 0)
-			return
-		const delay = Math.min(minutes, 180) * 60000
-		sleepDeadline.value = Date.now() + delay
-		sleepTimer = setTimeout(() => {
-			pause()
-			sleepDeadline.value = 0
-		}, delay)
-	}
 	const status = ref<PlayerStatus>('idle')
 	const songs = ref<Song[]>([])
 	const currentIdx = ref(-1)
@@ -1152,7 +1137,6 @@ export const useMusicStore = defineStore('music', () => {
 	}
 
 	function dispose() {
-		setSleepTimer(0)
 		stopFrame()
 		persistProgress()
 		audio?.pause()
@@ -1164,8 +1148,6 @@ export const useMusicStore = defineStore('music', () => {
 
 	return {
 		// state
-		sleepDeadline,
-		setSleepTimer,
 		status,
 		songs,
 		currentIdx,

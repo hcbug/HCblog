@@ -15,11 +15,14 @@ const props = withDefaults(defineProps<{
 	coverVisible?: boolean
 	/** 歌词是否展开（控制条上的歌词开关用） */
 	lyricsVisible?: boolean
+	/** 沉浸页桌面：嵌在左列封面下方，而不是整页底部横条 */
+	side?: boolean
 }>(), {
 	needsGesture: false,
 	audioFailed: false,
 	coverVisible: true,
 	lyricsVisible: true,
+	side: false,
 })
 
 const emit = defineEmits<{
@@ -128,7 +131,7 @@ function openPlaylist() {
 </script>
 
 <template>
-<footer class="stage-controls">
+<footer class="stage-controls" :class="{ 'is-side': side }">
 	<div class="controls-inner">
 		<BlogMusicProgress />
 
@@ -642,6 +645,45 @@ function openPlaylist() {
 
 .more-button {
 	display: grid;
+}
+
+// 沉浸页桌面：控制区嵌在左列封面下方，不再是整页底部横条
+.stage-controls.is-side {
+	align-self: center;
+	width: 100%;
+	max-width: 25rem;
+	margin-inline: auto;
+	padding: 0.3rem 0 calc(1.1rem + env(safe-area-inset-bottom));
+	background: none;
+}
+
+.stage-controls.is-side .controls-inner {
+	max-width: none;
+	margin-inline: 0;
+}
+
+.stage-controls.is-side .transport {
+	justify-content: space-between;
+	gap: clamp(0.3rem, 1.6vw, 1.1rem);
+}
+
+.stage-controls.is-side .transport-row {
+	margin-top: clamp(0.55rem, 1.2vh, 0.9rem);
+}
+
+.stage-controls.is-side .utility {
+	gap: 0.5rem;
+	margin-top: 0.65rem;
+}
+
+.stage-controls.is-side .utility-btn,
+.stage-controls.is-side .ghost-btn {
+	width: 2rem;
+	height: 2rem;
+}
+
+.stage-controls.is-side .volume-slider {
+	width: clamp(2.6rem, 5vw, 4.5rem);
 }
 
 @media (max-width: $breakpoint-mobile) {
