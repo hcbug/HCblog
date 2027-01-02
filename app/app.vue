@@ -7,6 +7,7 @@ onMounted(() => layoutStore.restoreCollapsed())
 </script>
 
 <template>
+<BlogLoading />
 <BlogAmbientBackdrop />
 <NuxtLoadingIndicator />
 <NuxtRouteAnnouncer :style="{ position: 'absolute' }" />
