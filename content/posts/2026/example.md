@@ -529,8 +529,6 @@ GitHub链接能自动识别头像 :badge[KazariEX]{link="https://github.com/Kaza
 ```
 ::
 
-鼠标悬浮时的动画 Emoji `🥞✏️📃📕` 对应“秉笔直书”的汉字，在 `app.config.ts` 中配置，字体由 [阿里妈妈方圆体](https://www.iconfont.cn/fonts/detail?cnid=pOvFIr086ADR) 分割而来。
-
 ```sh wrap
 # iconfont 网页版生成的字体子集在 Chrome 124 的版本无法解析，需要借助 fonttools 工具手动生成子集
 pip install fonttools brotli
