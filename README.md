@@ -1,6 +1,7 @@
 # 博客部署手册（服务器 / SSR）
 
 > 适用仓库：`hcbug/HCblog`（Clarity 主题，Nuxt 4 + @nuxt/content v3）
+> 上游主题：[Clarity / blog-v3](https://github.com/L33Z22L11/blog-v3)（作者：纸鹿 L33Z22L11，MIT）
 > 线上地址：<https://blog.hcbu.cn>
 > 下文提供 Debian + Node + systemd + Nginx 的服务器部署示例，并不代表已经核实的现网操作系统、进程管理器或 CDN 配置。实际部署请以服务器配置为准。
 
@@ -240,3 +241,21 @@ curl -s 'https://blog.hcbu.cn/api/fcircle' | head -c 300
 curl -sI http://blog.hcbu.cn/      # 应为 301 → https
 openssl s_client -connect blog.hcbu.cn:443 -servername blog.hcbu.cn </dev/null 2>/dev/null | openssl x509 -noout -dates
 ```
+
+---
+
+## 8. 许可证与上游声明
+
+本项目基于纸鹿（[L33Z22L11](https://github.com/L33Z22L11)）的开源项目 [Clarity / blog-v3](https://github.com/L33Z22L11/blog-v3) 构建，并在其基础上进行了大量修改与新增功能。
+
+| 范围 | 许可 | 说明 |
+| --- | --- | --- |
+| 上游 Clarity / blog-v3 原有代码 | [MIT](LICENSE-UPSTREAM) | Copyright (c) 2024 Zhilu；MIT 许可与版权声明已随仓库保留 |
+| 本仓库对代码的修改与新增部分 | [GPL-3.0-only](LICENSE) | 本站音乐播放器、歌词/沉浸页、统计、法务页、交互与样式改造等；代码整体按 GPL v3.0 分发 |
+| 本站原创文章与内容 | [CC BY-NC-SA 4.0](LICENCE-CC-BY-NC-SA) | 另有标注的除外 |
+| 上游示例内容 | [CC BY-NC-SA 4.0](LICENCE-CC-BY-NC-SA) | 如 `content/posts/2026/example.md` 改写自上游组件示例，版权归 L33Z22L11，已在文首注明来源与改动 |
+| 第三方依赖与素材 | 各自原始许可 | 使用前请查阅对应项目许可 |
+
+MIT 许可允许再许可，并与 GPL v3.0 兼容；本仓库保留了上游 MIT 许可全文与 `Copyright (c) 2024 Zhilu` 版权声明，详见 [LICENSE-UPSTREAM](LICENSE-UPSTREAM)。上游作者并未为本站的修改或运营背书，本站文章与内容也不代表上游作者的观点。
+
+页脚「信息」中保留了指向上游项目的链接与名称标注（`主题上游: Clarity ...`）；发布或再分发时请同样保留上游署名、许可声明与本站的许可声明，不得将上游文章以自己名义重新发布，也不得使用上游作者的头像、名称作为本站标识。
