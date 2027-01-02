@@ -17,14 +17,14 @@ export default defineNuxtPlugin(() => {
 		show('复制成功！转载记得注明出处哦～', { icon: 'tabler:copy' })
 	})
 
-	// 打开开发者工具时提醒许可协议
+	// 打开开发者工具时提醒许可协议，并提供博客声明入口
 	useEventListener(window, 'keydown', (e) => {
 		const isDevKey = e.key === 'F12'
 			|| (e.ctrlKey && e.shiftKey && ['I', 'J', 'C'].includes(e.key.toUpperCase()))
 		if (!isDevKey || !throttled(lastDevAt))
 			return
 		lastDevAt = Date.now()
-		show('打开开发者工具啦？欢迎交流～ 本站内容遵循 CC BY-NC-SA 4.0', { icon: 'tabler:code' })
+		show('打开开发者工具啦？请谨记GPL协议~', { icon: 'tabler:code', duration: 6000, link: { text: '查看博客声明', to: '/license' } })
 	})
 
 	// 控制台彩蛋
