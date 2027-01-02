@@ -18,6 +18,7 @@ const { data: speakDoc } = await useAsyncData(
 type MinimarkNode = string | [string, Record<string, unknown>, ...unknown[]]
 
 interface SpeakEntry {
+	id: number
 	date: string
 	value: { body: { type: 'minimark', value: MinimarkNode[] } }
 }
@@ -51,10 +52,136 @@ const speaks = computed<SpeakEntry[]>(() => {
 	return list
 		.filter(entry => entry.children.length)
 		.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-		.map(entry => ({
+		.map((entry, index) => ({
+			id: index,
 			date: entry.date,
 			value: { body: { type: 'minimark' as const, value: entry.children } },
 		}))
+})
+
+// ---------- 瀑布流：按容器宽度决定列数，并按实际高度把每条分配到最短列 ----------
+
+/** 最小列宽 20rem、列间距 0.9rem、最多 3 列；主栏窄时自动降到 2 列或 1 列，避免中文/英文被挤得乱换行 */
+const MASONRY_MIN_COL_REM = 20
+const MASONRY_GAP_REM = 0.9
+const MASONRY_MAX_COLUMNS = 3
+
+const masonryEl = useTemplateRef<HTMLDivElement>('masonryEl')
+const layoutReady = ref(false)
+const columnCount = ref(1)
+/** SSR / 水合阶段全部卡片放在同一列容器里（CSS 回退为多列），挂载后再切成真实瀑布流 */
+const columns = ref<SpeakEntry[][]>([speaks.value])
+
+let masonryObserver: ResizeObserver | undefined
+let relayoutTimer: ReturnType<typeof setTimeout> | undefined
+let lastMasonryWidth = 0
+
+function getMasonryMetrics(el: HTMLElement) {
+	const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+	const gap = Number.parseFloat(getComputedStyle(el).columnGap) || rootFont * MASONRY_GAP_REM
+	return {
+		gap,
+		minWidth: rootFont * MASONRY_MIN_COL_REM,
+	}
+}
+
+function getMasonryColumnCount(width: number, gap: number, minWidth: number, itemCount: number) {
+	if (width <= 0 || itemCount <= 0)
+		return 1
+	const fit = Math.floor((width + gap) / (minWidth + gap))
+	return Math.max(1, Math.min(MASONRY_MAX_COLUMNS, fit, itemCount))
+}
+
+/** 首次挂载时的临时均匀分配；随后会按实测高度重新分配 */
+function splitEvenly(items: SpeakEntry[], count: number) {
+	return Array.from({ length: count }, (_, columnIndex) => items.filter((_, index) => index % count === columnIndex))
+}
+
+function distributeByHeight(items: SpeakEntry[], heights: Map<number, number>, count: number, gap: number) {
+	const buckets = Array.from({ length: count }, () => ({ items: [] as SpeakEntry[], height: 0 }))
+	for (const item of items) {
+		let target = 0
+		for (let i = 1; i < buckets.length; i++) {
+			if ((buckets[i]?.height ?? 0) < (buckets[target]?.height ?? 0))
+				target = i
+		}
+		const bucket = buckets[target]!
+		bucket.items.push(item)
+		bucket.height += (heights.get(item.id) ?? 0) + gap
+	}
+	return buckets.map(bucket => bucket.items)
+}
+
+function isSameColumns(a: SpeakEntry[][], b: SpeakEntry[][]) {
+	return a.length === b.length && a.every((column, columnIndex) => {
+		const other = b[columnIndex]
+		return !!other && column.length === other.length && column.every((item, itemIndex) => item.id === other[itemIndex]?.id)
+	})
+}
+
+async function relayoutMasonry() {
+	const el = masonryEl.value
+	if (!el || !layoutReady.value)
+		return
+	const width = el.clientWidth
+	if (width <= 0)
+		return
+
+	const { gap, minWidth } = getMasonryMetrics(el)
+	const count = getMasonryColumnCount(width, gap, minWidth, speaks.value.length)
+	const heights = new Map<number, number>()
+	for (const card of el.querySelectorAll<HTMLElement>('.speak-card')) {
+		const id = Number(card.dataset.speak)
+		if (Number.isFinite(id))
+			heights.set(id, card.getBoundingClientRect().height)
+	}
+	const next = distributeByHeight(speaks.value, heights, count, gap)
+	if (columnCount.value === count && isSameColumns(columns.value, next))
+		return
+	columnCount.value = count
+	columns.value = next
+	await nextTick()
+}
+
+function scheduleRelayout() {
+	if (!layoutReady.value)
+		return
+	clearTimeout(relayoutTimer)
+	relayoutTimer = setTimeout(() => {
+		relayoutTimer = undefined
+		void relayoutMasonry()
+	}, 80)
+}
+
+onMounted(async () => {
+	const el = masonryEl.value
+	if (!el)
+		return
+	const { gap, minWidth } = getMasonryMetrics(el)
+	const count = getMasonryColumnCount(el.clientWidth, gap, minWidth, speaks.value.length)
+	columnCount.value = count
+	columns.value = splitEvenly(speaks.value, count)
+	layoutReady.value = true
+	await nextTick()
+	await relayoutMasonry()
+
+	lastMasonryWidth = Math.round(el.getBoundingClientRect().width)
+	masonryObserver = new ResizeObserver(([entry]) => {
+		if (!entry)
+			return
+		const width = Math.round(entry.contentRect.width)
+		if (width === lastMasonryWidth)
+			return
+		lastMasonryWidth = width
+		scheduleRelayout()
+	})
+	masonryObserver.observe(el)
+	document.fonts?.ready.then(() => scheduleRelayout())
+})
+
+onBeforeUnmount(() => {
+	masonryObserver?.disconnect()
+	clearTimeout(relayoutTimer)
 })
 </script>
 
@@ -78,16 +205,30 @@ const speaks = computed<SpeakEntry[]>(() => {
 		还没有碎碎念，敬请期待。
 	</p>
 
-	<div v-else class="speaks-masonry">
-		<article v-for="(speak, index) in speaks" :key="index" class="speak-card card">
-			<div class="card-main">
-				<ContentRenderer class="speak-body article" :value="speak.value" />
-			</div>
+	<div
+		v-else
+		ref="masonryEl"
+		class="speaks-masonry"
+		:class="{ 'is-ready': layoutReady }"
+		@load.capture="scheduleRelayout"
+		@error.capture="scheduleRelayout"
+	>
+		<div v-for="(column, columnIndex) in columns" :key="columnIndex" class="speak-column">
+			<article
+				v-for="speak in column"
+				:key="speak.id"
+				class="speak-card card"
+				:data-speak="speak.id"
+			>
+				<div class="card-main">
+					<ContentRenderer class="speak-body article" :value="speak.value" />
+				</div>
 
-			<footer class="card-foot">
-				<UtilDate class="speak-time" :date="speak.date" format="date" />
-			</footer>
-		</article>
+				<footer class="card-foot">
+					<UtilDate class="speak-time" :date="speak.date" format="date" />
+				</footer>
+			</article>
+		</div>
 	</div>
 
 	<PostComment />
@@ -127,21 +268,39 @@ const speaks = computed<SpeakEntry[]>(() => {
 }
 
 .speaks-masonry {
-	column-count: 3;
 	column-gap: 0.9rem;
+
+	// 回退布局（SSR / 未挂载）：卡片放在一个 display:contents 的列容器中，按列宽自适应分栏
+	column-width: 20rem;
 	padding: 0.4rem 0 1.5rem;
 
-	@media (max-width: $breakpoint-mobile) {
-		column-count: 2;
-	}
-
-	@media (max-width: $breakpoint-phone) {
-		column-count: 1;
+	// 挂载后切成按实测高度分配到最短列的真实瀑布流
+	&.is-ready {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.9rem;
+		columns: auto auto;
 	}
 }
 
+.speak-column {
+	display: contents;
+}
+
+.speaks-masonry.is-ready .speak-column {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	gap: 0.9rem;
+	min-width: 0;
+}
+
+.speaks-masonry.is-ready .speak-card {
+	margin-bottom: 0;
+}
+
 .speak-card {
-	display: inline-block;
+	display: block;
 	position: relative;
 	width: 100%;
 	margin-bottom: 0.9rem;
