@@ -66,19 +66,18 @@ export default defineAppConfig({
 		iconNav: [
 			{ icon: 'tabler:home', text: '个人主页', url: blogConfig.author.homepage },
 			{ icon: 'tabler:brand-bilibili', text: 'BiliBili', url: 'https://space.bilibili.com/3546923357178301' },
-			{ icon: 'tabler:brand-github', text: 'GitHub: hcbug', url: 'https://github.com/hcbug' },
+			{ icon: 'tabler:brand-github', text: 'GitHub', url: 'https://github.com/hcbug' },
 			{ icon: 'tabler:rss', text: 'Atom订阅', url: '/atom.xml' },
-			{ icon: 'ri:subway-line', text: '开往 - 博客下一站', url: 'https://www.travellings.cn/go.html' },
+			{ icon: 'ri:subway-line', text: '开往', url: 'https://www.travellings.cn/go' },
 		] satisfies NavItem[],
 		/** 页脚站点地图 */
 		nav: [
 			{
 				title: '探索',
 				items: [
-					{ icon: 'tabler:rss', text: 'Atom订阅', url: '/atom.xml' },
 					{ icon: 'ri:infinity-line', text: '十年之约', url: 'https://foreverblog.cn/' },
 					{ icon: 'ri:planet-line', text: '虫洞', url: 'https://www.foreverblog.cn/go.html' },
-					{ icon: 'ri:train-line', text: '开往', url: 'https://www.travellings.cn/' },
+					{ icon: 'ri:subway-line', text: '开往', url: 'https://www.travellings.cn/go' },
 					{ icon: 'tabler:heart', text: '沭中我爱你', url: 'https://sz.hcbu.cn' },
 				],
 			},
