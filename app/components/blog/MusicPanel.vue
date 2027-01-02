@@ -11,10 +11,13 @@ const props = defineProps<{
 	dockRight: boolean
 	/** 歌词栏 / 胶囊歌词条是否展开 */
 	lyricsOpen: boolean
+	/** 小窗是否展开在胶囊下方（胶囊被拖到视口上方时） */
+	panelBelow?: boolean
 }>()
 
 const emit = defineEmits<{
 	close: []
+	dismiss: []
 	toggleMore: []
 	closeMore: []
 	toggleLyrics: []
@@ -111,7 +114,7 @@ function setTab(open: boolean) {
 </script>
 
 <template>
-<section class="music-panel" :class="{ 'has-lyrics': lyricsOpen }" role="dialog" aria-label="音乐播放器">
+<section class="music-panel" :class="{ 'has-lyrics': lyricsOpen, 'panel-below': panelBelow }" role="dialog" aria-label="音乐播放器">
 	<!-- 封面模糊底 + 随封面变化的渐变纱罩 -->
 	<div class="panel-backdrop" aria-hidden="true">
 		<img v-if="currentSong?.pic" class="panel-backdrop-img" :src="currentSong.pic" alt="" referrerpolicy="no-referrer">
@@ -161,6 +164,15 @@ function setTab(open: boolean) {
 			</button>
 			<button type="button" class="icon-btn" aria-label="收起播放器" title="收起" @click="emit('close')">
 				<Icon name="tabler:chevron-down" />
+			</button>
+			<button
+				type="button"
+				class="icon-btn dismiss-btn"
+				aria-label="关闭音乐播放器（仅本次浏览）"
+				title="关闭播放器（仅本次浏览）"
+				@click="emit('dismiss')"
+			>
+				<Icon name="tabler:x" />
 			</button>
 		</div>
 	</header>
@@ -282,15 +294,21 @@ function setTab(open: boolean) {
 	inset-inline: var(--panel-inset-start, 0) var(--panel-inset-end, auto);
 	bottom: calc(100% + 0.75rem);
 	width: var(--panel-width);
-	height: min(27.2rem, calc(100vh - 10.5rem));
-	height: min(27.2rem, calc(100dvh - 10.5rem));
+	height: min(27.2rem, calc(100vh - 10.5rem), var(--panel-available-h, 100dvh));
+	height: min(27.2rem, calc(100dvh - 10.5rem), var(--panel-available-h, 100dvh));
 	border: 1px solid var(--c-border);
 	border-radius: var(--panel-radius);
 	box-shadow: var(--box-shadow-1), var(--box-shadow-3);
 	background-color: color-mix(in srgb, var(--c-bg) 88%, transparent);
 	backdrop-filter: blur(2.6rem) saturate(1.6);
 	transform-origin: var(--panel-origin, bottom left);
+	translate: var(--panel-shift-x, 0) 0;
 	isolation: isolate;
+}
+
+.music-panel.panel-below {
+	top: calc(100% + 0.75rem);
+	bottom: auto;
 }
 
 /* ---------- 封面模糊底 + 封面取色渐变 ---------- */
@@ -433,6 +451,11 @@ function setTab(open: boolean) {
 		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 	}
+}
+
+.dismiss-btn:hover {
+	background-color: var(--c-error-soft, rgb(221 85 85 / 15%));
+	color: var(--c-error, #D55);
 }
 
 /* ---------- 更多控制浮层 ---------- */
@@ -760,8 +783,8 @@ function setTab(open: boolean) {
 
 @media (max-width: 45.999rem) {
 	.music-panel {
-		height: min(25.6rem, calc(100vh - 9.5rem));
-		height: min(25.6rem, calc(100dvh - 9.5rem));
+		height: min(25.6rem, calc(100vh - 9.5rem), var(--panel-available-h, 100dvh));
+		height: min(25.6rem, calc(100dvh - 9.5rem), var(--panel-available-h, 100dvh));
 	}
 
 	// 小屏幕用「歌单 / 歌词」标签切换，隐藏重复的歌词开关；但保留进入沉浸页的全屏入口
@@ -776,8 +799,8 @@ function setTab(open: boolean) {
 
 @media (max-width: $breakpoint-mobile) {
 	.music-panel {
-		height: min(30rem, calc(100vh - 9rem));
-		height: min(30rem, calc(100dvh - 9rem));
+		height: min(30rem, calc(100vh - 9rem), var(--panel-available-h, 100dvh));
+		height: min(30rem, calc(100dvh - 9rem), var(--panel-available-h, 100dvh));
 	}
 
 	.panel-head {
@@ -801,6 +824,14 @@ function setTab(open: boolean) {
 		top: 3.1rem;
 		width: max-content;
 		max-width: calc(100% - 0.9rem);
+	}
+}
+
+// 窄面板（默认小窗 16.8rem）：头部按钮收紧一点，给歌名与新增的关闭按钮留出空间
+@container (max-width: 18rem) {
+	.icon-btn {
+		width: 1.35rem;
+		height: 1.6rem;
 	}
 }
 

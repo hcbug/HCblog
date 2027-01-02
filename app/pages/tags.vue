@@ -56,30 +56,33 @@ function selectTag(name?: string) {
 		v-model:sort-order="sortOrder"
 	/>
 
-	<div class="tag-cloud" role="tablist" aria-label="标签筛选">
+	<TransitionGroup tag="div" name="float-in" class="tag-cloud" role="tablist" aria-label="标签筛选">
 		<button
+			key="__all__"
 			class="tag-chip"
 			:class="{ active: !tag }"
 			role="tab"
 			:aria-selected="!tag"
+			:style="getFixedDelay(0)"
 			@click="selectTag()"
 		>
 			全部
 			<span class="chip-count">{{ listSorted.length }}</span>
 		</button>
 		<button
-			v-for="[name, count] in tags"
+			v-for="([name, count], index) in tags"
 			:key="name"
 			class="tag-chip"
 			:class="{ active: tag === name }"
 			role="tab"
 			:aria-selected="tag === name"
+			:style="getFixedDelay((index + 1) * 0.03)"
 			@click="selectTag(name)"
 		>
 			{{ name }}
 			<span class="chip-count">{{ count }}</span>
 		</button>
-	</div>
+	</TransitionGroup>
 
 	<template v-if="tag">
 		<h3 class="filter-title">
@@ -115,8 +118,8 @@ function selectTag(name?: string) {
 
 .page-head {
 	display: flex;
-	gap: 0.6em;
 	align-items: baseline;
+	gap: 0.6em;
 	padding: 0.5em;
 
 	.page-count {
@@ -134,8 +137,8 @@ function selectTag(name?: string) {
 
 .tag-chip {
 	display: inline-flex;
-	gap: 0.4em;
 	align-items: center;
+	gap: 0.4em;
 	padding: 0.35em 0.9em;
 	border: 1px solid var(--c-border);
 	border-radius: 2em;
@@ -143,31 +146,38 @@ function selectTag(name?: string) {
 	font: inherit;
 	font-size: 0.9em;
 	color: var(--c-text-2);
-	cursor: pointer;
 	transition: all 0.2s;
+	animation: float-in 0.2s var(--delay, 0s) backwards;
+	cursor: pointer;
 
 	.chip-count {
-		font-size: 0.8em;
 		opacity: 0.7;
+		font-size: 0.8em;
 	}
 
 	&:hover {
-		color: var(--c-primary);
 		border-color: var(--c-primary);
+		color: var(--c-primary);
 		transform: translateY(-1px);
 	}
 
 	&.active {
-		background-color: var(--ld-bg-active);
 		border-color: transparent;
+		background-color: var(--ld-bg-active);
 		color: var(--c-primary);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tag-chip {
+		animation: none;
 	}
 }
 
 .filter-title {
 	display: flex;
-	gap: 0.4em;
 	align-items: center;
+	gap: 0.4em;
 	margin: 0.5em;
 	font: inherit;
 	font-size: 0.95em;

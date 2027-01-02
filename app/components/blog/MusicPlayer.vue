@@ -32,6 +32,8 @@ const {
 // ---------- 面板 UI 状态（只属于视图，不进 store） ----------
 const expanded = ref(false)
 const moreOpen = ref(false)
+/** 本次浏览会话内关闭播放器（新开标签页后恢复） */
+const dismissed = ref(false)
 
 /** 歌词栏与胶囊歌词条共用的唯一开关；宽屏默认展开，窄屏默认收在「歌单」标签 */
 const wideViewport = useMediaQuery('(min-width: 46rem)')
@@ -47,8 +49,19 @@ watch(colorMode, (value) => {
 
 /** 胶囊实时宽度：停靠位置 = 视口宽 - 胶囊宽 - 右侧留白 */
 const capsuleWidth = ref(0)
+const capsuleHeight = ref(0)
 /** 首帧恢复折叠状态时先不播放滑动动画，避免刷新页面时胶囊横穿屏幕 */
 const dockReady = ref(false)
+
+/** 手动拖动后的胶囊位置（视口坐标）；为空时沿用停靠/默认位置 */
+const manualPos = ref<{ x: number, y: number } | null>(null)
+const dragging = ref(false)
+const panelBelow = ref(false)
+const panelAvailableH = ref<number | null>(null)
+const panelShiftX = ref(0)
+
+const SESSION_DISMISSED_KEY = 'music-player.dismissed'
+const POSITION_STORAGE_KEY = 'music-player.position'
 
 /** 左栏收起后，胶囊停靠到右侧栏底部；面板锚点同步翻到右下 */
 const docked = computed(() => sidebarCollapsed.value && capsuleWidth.value > 0)
@@ -120,6 +133,9 @@ watch([collapseReady, capsuleWidth], ([ready, width]) => {
 // 停靠方向变化：面板先收起，滑动动画交给 playDockTransition
 watch(docked, (target) => {
 	closePanel()
+	// 用户手动拖到别处后，不再被停靠逻辑拽回角落
+	if (manualPos.value)
+		return
 	playDockTransition(target)
 })
 
@@ -127,23 +143,42 @@ watch(docked, (target) => {
 watchEffect(() => {
 	if (typeof document === 'undefined')
 		return
-	document.documentElement.classList.toggle('music-docked', posDocked.value && dockReady.value)
+	document.documentElement.classList.toggle('music-docked', posDocked.value && dockReady.value && !manualPos.value)
 })
 
 /** 跟随封面提取一组渐变色（面板 / 胶囊 / 歌词卡共用） */
 const palette = useCoverPalette(() => currentSong.value?.pic)
 
-/** 面板定位/缩放锚点随停靠方向翻转 */
-const rootStyle = computed(() => ({
-	'--capsule-w': `${capsuleWidth.value}px`,
-	'--panel-origin': docked.value ? 'bottom right' : 'bottom left',
-	'--panel-inset-start': docked.value ? 'auto' : '0',
-	'--panel-inset-end': docked.value ? '0' : 'auto',
-	// 跟随封面取色，小窗与胶囊共用同一组渐变
-	'--cover-a': palette.value.a,
-	'--cover-b': palette.value.b,
-	'--cover-c': palette.value.c,
-}))
+/** 面板横向展开方向：手动拖动后按胶囊在视口的左右半区决定，默认跟随停靠方向 */
+const panelSide = computed<'left' | 'right'>(() => {
+	if (manualPos.value && typeof window !== 'undefined')
+		return manualPos.value.x + capsuleWidth.value / 2 > window.innerWidth / 2 ? 'right' : 'left'
+	return posDocked.value ? 'right' : 'left'
+})
+
+/** 面板定位/缩放锚点随停靠方向/拖动位置翻转 */
+const rootStyle = computed(() => {
+	const style: Record<string, string> = {
+		'--capsule-w': `${capsuleWidth.value}px`,
+		'--panel-origin': `${panelBelow.value ? 'top' : 'bottom'} ${panelSide.value}`,
+		'--panel-inset-start': panelSide.value === 'right' ? 'auto' : '0',
+		'--panel-inset-end': panelSide.value === 'right' ? '0' : 'auto',
+		'--panel-shift-x': `${panelShiftX.value}px`,
+		// 跟随封面取色，小窗与胶囊共用同一组渐变
+		'--cover-a': palette.value.a,
+		'--cover-b': palette.value.b,
+		'--cover-c': palette.value.c,
+	}
+	if (panelAvailableH.value !== null)
+		style['--panel-available-h'] = `${panelAvailableH.value}px`
+	if (manualPos.value) {
+		style.insetInlineStart = `${manualPos.value.x}px`
+		style.top = `${manualPos.value.y}px`
+		style.bottom = 'auto'
+		style.insetInlineEnd = 'auto'
+	}
+	return style
+})
 
 // ---------- 胶囊状态 ----------
 
@@ -194,10 +229,12 @@ function closePanel() {
 }
 
 function togglePanel() {
-	if (expanded.value)
+	if (expanded.value) {
 		closePanel()
-	else
-		expanded.value = true
+		return
+	}
+	expanded.value = true
+	refreshPanelPlacement()
 }
 
 function toggleMore() {
@@ -210,6 +247,167 @@ function closeMore() {
 
 function toggleLyrics() {
 	lyricsOpen.value = !lyricsOpen.value
+}
+
+// ---------- 拖动胶囊 / 小窗定位 / 本次会话关闭 ----------
+
+function clampCapsulePos(x: number, y: number) {
+	if (typeof window === 'undefined')
+		return { x, y }
+	const width = capsuleWidth.value || rootEl.value?.offsetWidth || 0
+	const height = capsuleHeight.value || rootEl.value?.offsetHeight || 0
+	const margin = 8
+	return {
+		x: Math.min(Math.max(margin, x), Math.max(margin, window.innerWidth - width - margin)),
+		y: Math.min(Math.max(margin, y), Math.max(margin, window.innerHeight - height - margin)),
+	}
+}
+
+/**
+ * 根据胶囊当前位置决定小窗向上还是向下展开，并把小窗限制在视口内。
+ * 默认（未拖动）位置沿用原有向上展开与 CSS 定位，不做额外位移。
+ */
+function refreshPanelPlacement() {
+	if (typeof window === 'undefined' || !manualPos.value) {
+		panelBelow.value = false
+		panelAvailableH.value = null
+		panelShiftX.value = 0
+		return
+	}
+	const rect = rootEl.value?.getBoundingClientRect()
+	if (!rect)
+		return
+	const gap = 12
+	const edge = 8
+	const maxPanel = Math.min(27.2 * 16, Math.max(160, window.innerHeight - 10.5 * 16))
+	const above = rect.top - gap - edge
+	const below = window.innerHeight - rect.bottom - gap - edge
+	const useBelow = above < maxPanel && below > above
+	panelBelow.value = useBelow
+	panelAvailableH.value = Math.max(150, Math.min(maxPanel, useBelow ? below : above))
+
+	if (!expanded.value) {
+		panelShiftX.value = 0
+		return
+	}
+	nextTick(() => {
+		const panelEl = rootEl.value?.querySelector<HTMLElement>('.music-panel')
+		const currentRect = rootEl.value?.getBoundingClientRect()
+		if (!panelEl || !currentRect || !manualPos.value) {
+			panelShiftX.value = 0
+			return
+		}
+		const panelWidth = panelEl.offsetWidth
+		const baseLeft = panelSide.value === 'right'
+			? currentRect.left + currentRect.width - panelWidth
+			: currentRect.left
+		const targetLeft = Math.min(Math.max(edge, baseLeft), Math.max(edge, window.innerWidth - panelWidth - edge))
+		panelShiftX.value = targetLeft - baseLeft
+	})
+}
+
+function saveManualPos() {
+	if (!manualPos.value || typeof localStorage === 'undefined')
+		return
+	try {
+		localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(manualPos.value))
+	}
+	catch {}
+}
+
+function clampManualPos() {
+	if (!manualPos.value)
+		return
+	manualPos.value = clampCapsulePos(manualPos.value.x, manualPos.value.y)
+	refreshPanelPlacement()
+}
+
+function dismissPlayer() {
+	closePanel()
+	musicStore.pause()
+	dismissed.value = true
+	try {
+		sessionStorage.setItem(SESSION_DISMISSED_KEY, '1')
+	}
+	catch {}
+}
+
+interface CapsuleDragState {
+	pointerId: number
+	startX: number
+	startY: number
+	originX: number
+	originY: number
+	moved: boolean
+}
+
+const DRAG_THRESHOLD = 4
+let capsuleDrag: CapsuleDragState | null = null
+let suppressCapsuleClick = false
+let suppressClickTimer: ReturnType<typeof setTimeout> | undefined
+
+function onCapsulePointerDown(event: PointerEvent) {
+	if (!rootEl.value || (event.pointerType === 'mouse' && event.button !== 0))
+		return
+	const rect = rootEl.value.getBoundingClientRect()
+	capsuleDrag = {
+		pointerId: event.pointerId,
+		startX: event.clientX,
+		startY: event.clientY,
+		originX: rect.left,
+		originY: rect.top,
+		moved: false,
+	}
+}
+
+function onCapsulePointerMove(event: PointerEvent) {
+	const drag = capsuleDrag
+	if (!drag || drag.pointerId !== event.pointerId)
+		return
+	const dx = event.clientX - drag.startX
+	const dy = event.clientY - drag.startY
+	if (!drag.moved) {
+		if (Math.hypot(dx, dy) < DRAG_THRESHOLD)
+			return
+		drag.moved = true
+		dragging.value = true
+		closePanel()
+		try {
+			(event.currentTarget as HTMLElement | null)?.setPointerCapture(event.pointerId)
+		}
+		catch {}
+	}
+	event.preventDefault()
+	manualPos.value = clampCapsulePos(drag.originX + dx, drag.originY + dy)
+}
+
+function endCapsuleDrag(event: PointerEvent) {
+	const drag = capsuleDrag
+	if (!drag || drag.pointerId !== event.pointerId)
+		return
+	const moved = drag.moved
+	capsuleDrag = null
+	dragging.value = false
+	try {
+		(event.currentTarget as HTMLElement | null)?.releasePointerCapture(event.pointerId)
+	}
+	catch {}
+	if (!moved)
+		return
+	suppressCapsuleClick = true
+	clearTimeout(suppressClickTimer)
+	suppressClickTimer = setTimeout(() => {
+		suppressCapsuleClick = false
+	}, 80)
+	saveManualPos()
+	refreshPanelPlacement()
+}
+
+function onCapsuleClickCapture(event: MouseEvent) {
+	if (!suppressCapsuleClick)
+		return
+	event.preventDefault()
+	event.stopPropagation()
 }
 
 // ---------- 胶囊歌词条：横向滚动跟随当前字 ----------
@@ -299,11 +497,20 @@ watch(rootEl, (el) => {
 	if (!el)
 		return
 	capsuleObserver = new ResizeObserver(([entry]) => {
-		if (entry)
+		if (entry) {
 			capsuleWidth.value = Math.round(entry.contentRect.width)
+			capsuleHeight.value = Math.round(entry.contentRect.height)
+			if (manualPos.value)
+				clampManualPos()
+		}
 	})
 	capsuleObserver.observe(el)
 }, { flush: 'post' })
+
+function onViewportResize() {
+	clampManualPos()
+	refreshPanelPlacement()
+}
 
 // ---------- 全局交互：ESC / 点击外部 ----------
 
@@ -332,20 +539,33 @@ onMounted(() => {
 	isLight.value = colorMode.value !== 'dark'
 	if (!wideViewport.value)
 		lyricsOpen.value = false
+	// 本次会话关闭标记与新标签页恢复：关闭只影响当前浏览会话
+	try {
+		dismissed.value = sessionStorage.getItem(SESSION_DISMISSED_KEY) === '1'
+		const saved = JSON.parse(localStorage.getItem(POSITION_STORAGE_KEY) ?? 'null') as { x?: number, y?: number } | null
+		const savedX = Number(saved?.x)
+		const savedY = Number(saved?.y)
+		if (saved && Number.isFinite(savedX) && Number.isFinite(savedY))
+			manualPos.value = { x: savedX, y: savedY }
+	}
+	catch {}
 	// /music 页面自己负责初始化，避免两边同时拉歌单
-	if (!isMusicPage.value)
+	if (!isMusicPage.value && !dismissed.value)
 		void musicStore.init()
 	document.addEventListener('keydown', onKeydown)
 	document.addEventListener('pointerdown', onPointerDown)
+	window.addEventListener('resize', onViewportResize, { passive: true })
 })
 
 onBeforeUnmount(() => {
 	document.documentElement.classList.remove('music-docked')
 	clearDockTimers()
+	clearTimeout(suppressClickTimer)
 	stripObserver?.disconnect()
 	capsuleObserver?.disconnect()
 	document.removeEventListener('keydown', onKeydown)
 	document.removeEventListener('pointerdown', onPointerDown)
+	window.removeEventListener('resize', onViewportResize)
 })
 
 // 进出沉浸式页面：离开 /music 后补一次初始化；路由变化时收起面板
@@ -354,7 +574,8 @@ watch(isMusicPage, (hidden) => {
 		closePanel()
 		return
 	}
-	void musicStore.init()
+	if (!dismissed.value)
+		void musicStore.init()
 })
 
 watch(() => route.fullPath, () => closePanel())
@@ -362,7 +583,7 @@ watch(() => route.fullPath, () => closePanel())
 
 <template>
 <div
-	v-if="!isMusicPage"
+	v-if="!isMusicPage && !dismissed"
 	ref="root"
 	class="music-player"
 	:class="{
@@ -375,6 +596,8 @@ watch(() => route.fullPath, () => closePanel())
 		'dock-enter-right': dockPhase === 'enter' && dockMovingTo,
 		'dock-enter-left': dockPhase === 'enter' && !dockMovingTo,
 		'lyric-hidden': !stripVisible,
+		'is-dragged': !!manualPos,
+		'is-dragging': dragging,
 		'is-light': isLight,
 	}"
 	:style="rootStyle"
@@ -386,7 +609,9 @@ watch(() => route.fullPath, () => closePanel())
 			:more-open="moreOpen"
 			:lyrics-open="lyricsOpen"
 			:dock-right="posDocked"
+			:panel-below="panelBelow"
 			@close="closePanel"
+			@dismiss="dismissPlayer"
 			@toggle-more="toggleMore"
 			@close-more="closeMore"
 			@toggle-lyrics="toggleLyrics"
@@ -395,7 +620,14 @@ watch(() => route.fullPath, () => closePanel())
 	</Transition>
 
 	<!-- 胶囊：封面 | 歌词条 | 倒计时点 | 播放键 + 底部细进度线 -->
-	<div class="capsule-area">
+	<div
+		class="capsule-area"
+		@pointerdown="onCapsulePointerDown"
+		@pointermove="onCapsulePointerMove"
+		@pointerup="endCapsuleDrag"
+		@pointercancel="endCapsuleDrag"
+		@click.capture="onCapsuleClickCapture"
+	>
 		<div class="capsule">
 			<div class="capsule-art" :style="capsuleArtStyle" aria-hidden="true" />
 			<div class="capsule-veil" aria-hidden="true" />
@@ -493,6 +725,15 @@ watch(() => route.fullPath, () => closePanel())
 			bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
+	// 手动拖动后由内联 left/top 定位，不再播放停靠位移动画
+	&.is-dragged.dock-ready:not(.dock-animating) {
+		transition: none;
+	}
+
+	&.is-dragging {
+		user-select: none;
+	}
+
 	// 左栏收起：胶囊停靠到右下角（让开右下角的 BlogPanel）
 	&.docked {
 		inset-inline-start: calc(100vw - var(--capsule-w, 20rem) - var(--dock-right));
@@ -582,6 +823,7 @@ watch(() => route.fullPath, () => closePanel())
 
 .capsule-area {
 	width: fit-content;
+	touch-action: none;
 }
 
 .capsule {
@@ -604,6 +846,11 @@ watch(() => route.fullPath, () => closePanel())
 			var(--c-bg-a80) 100%
 		);
 	backdrop-filter: blur(1.7rem) saturate(1.55);
+}
+
+.music-player.is-dragging .capsule,
+.music-player.is-dragging .capsule * {
+	cursor: grabbing;
 }
 
 // 封面模糊底 + 主题色薄纱，让胶囊带一点封面的颜色又保证文字可读
@@ -1023,6 +1270,58 @@ watch(() => route.fullPath, () => closePanel())
 @media (max-width: $breakpoint-mobile) {
 	.music-player {
 		--panel-width: min(20rem, calc(100vw - 2rem));
+		--capsule-size: 3.4rem;
+	}
+
+	// 小屏：不再显示胶囊药丸，改成圆形封面 + 外圈进度环，更省空间
+	.capsule {
+		overflow: visible;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		box-shadow: none;
+		background: none;
+		backdrop-filter: none;
+	}
+
+	.music-player.is-light .capsule {
+		background: none;
+	}
+
+	.capsule-art,
+	.capsule-veil,
+	.capsule-lyric,
+	.capsule-play,
+	.capsule-progress,
+	.mini-countdown {
+		display: none;
+	}
+
+	.capsule-cover {
+		padding: 0.2rem;
+		border: 1px solid var(--c-border);
+		box-shadow: var(--box-shadow-1), var(--box-shadow-2);
+		background-color: color-mix(in srgb, var(--c-bg) 74%, transparent);
+		backdrop-filter: blur(0.6rem);
+
+		&:hover {
+			background-color: color-mix(in srgb, var(--c-bg) 86%, transparent);
+		}
+	}
+
+	.capsule-cover .cover-ring {
+		inset: -0.42rem;
+		width: calc(100% + 0.84rem);
+		height: calc(100% + 0.84rem);
+	}
+
+	.capsule-cover .cover-ring .cover-ring-bg {
+		stroke: color-mix(in srgb, var(--c-bg) 60%, transparent);
+		stroke-width: 2.2;
+	}
+
+	.capsule-cover .cover-ring .cover-ring-fill {
+		stroke-width: 2.2;
 	}
 }
 

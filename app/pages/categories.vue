@@ -53,15 +53,15 @@ function selectCategory(name?: string) {
 		v-model:sort-order="sortOrder"
 	/>
 
-	<div class="category-grid" role="tablist" aria-label="分类筛选">
+	<TransitionGroup tag="div" name="float-in" class="category-grid" role="tablist" aria-label="分类筛选">
 		<button
-			v-for="[name, count] in categories"
+			v-for="([name, count], index) in categories"
 			:key="name"
 			class="category-card"
 			:class="{ active: category === name }"
 			role="tab"
 			:aria-selected="category === name"
-			:style="getCategoryColor(name) ? { '--cat-color': getCategoryColor(name) } : undefined"
+			:style="{ '--cat-color': getCategoryColor(name), ...getFixedDelay(index * 0.03) }"
 			@click="selectCategory(name)"
 		>
 			<span class="cat-icon">
@@ -70,7 +70,7 @@ function selectCategory(name?: string) {
 			<span class="cat-name">{{ name }}</span>
 			<span class="cat-count">{{ count }} 篇</span>
 		</button>
-	</div>
+	</TransitionGroup>
 
 	<template v-if="category">
 		<h3 class="filter-title">
@@ -106,8 +106,8 @@ function selectCategory(name?: string) {
 
 .page-head {
 	display: flex;
-	gap: 0.6em;
 	align-items: baseline;
+	gap: 0.6em;
 	padding: 0.5em;
 
 	.page-count {
@@ -128,16 +128,17 @@ function selectCategory(name?: string) {
 
 	display: flex;
 	flex-direction: column;
-	gap: 0.3em;
 	align-items: center;
+	gap: 0.3em;
 	padding: 1.2em 0.8em;
 	border: 1px solid var(--c-border);
 	border-radius: 0.8em;
 	background-color: var(--c-bg-2);
 	font: inherit;
 	color: var(--c-text-1);
-	cursor: pointer;
 	transition: all 0.2s;
+	animation: float-in 0.2s var(--delay, 0s) backwards;
+	cursor: pointer;
 
 	.cat-icon {
 		display: grid;
@@ -162,8 +163,8 @@ function selectCategory(name?: string) {
 
 	&:hover {
 		border-color: var(--cat-color);
-		transform: translateY(-2px);
 		box-shadow: var(--box-shadow-2);
+		transform: translateY(-2px);
 
 		.cat-icon {
 			transform: scale(1.1) rotate(-6deg);
@@ -176,10 +177,16 @@ function selectCategory(name?: string) {
 	}
 }
 
+@media (prefers-reduced-motion: reduce) {
+	.category-card {
+		animation: none;
+	}
+}
+
 .filter-title {
 	display: flex;
-	gap: 0.4em;
 	align-items: center;
+	gap: 0.4em;
 	margin: 0.5em;
 	font: inherit;
 	font-size: 0.95em;

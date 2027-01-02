@@ -60,8 +60,7 @@ const STORAGE_PROGRESS = 'music-player.progress'
 const STORAGE_SETTINGS = 'music-player.settings.v2'
 /** 歌单缓存 1 天（服务端 meting 缓存同步为 1 天）：不常更新歌单，减少重复抓取 */
 const CACHE_TTL = 24 * 60 * 60 * 1000
-/** 上次播放的歌与进度保留 1 天；再次打开博客自动续播，不用重新选歌 */
-const PROGRESS_TTL = 24 * 60 * 60 * 1000
+/** 上次播放的歌与进度长期保留；再次打开博客自动恢复，不用重新选歌 */
 const DEFAULT_SETTINGS: MusicSettings = { effects: true, translate: false, phonetic: false, serif: false, comments: true }
 
 export function formatMusicTime(sec: number): string {
@@ -136,6 +135,7 @@ export const useMusicStore = defineStore('music', () => {
 	let frame = 0
 	let keepPlaying = false
 	let pendingSeek = 0
+	let lastPersistSec = 0
 	let lrcFetchSeq = 0
 	const lyricCache = new Map<string, { lines: LrcLine[], analysis: LyricAnalysis, source: LyricsSource }>()
 	const chorusCache = new Map<string, { start: number, end: number } | null>()
@@ -213,6 +213,7 @@ export const useMusicStore = defineStore('music', () => {
 				navigator.mediaSession.playbackState = 'paused'
 			playing.value = false
 			stopFrame()
+			persistProgress()
 		})
 		audio = el
 		return el
@@ -226,6 +227,11 @@ export const useMusicStore = defineStore('music', () => {
 		if (Number.isFinite(el.duration)) {
 			duration.value = el.duration
 			progress.value = el.duration > 0 ? Math.min(1, el.currentTime / el.duration) : 0
+		}
+		// 播放中每 5 秒落一次盘，避免异常关闭/刷新时丢失较多进度
+		if (Math.abs(el.currentTime - lastPersistSec) >= 5) {
+			lastPersistSec = el.currentTime
+			persistProgress()
 		}
 		syncLyric(el.currentTime)
 		if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && Number.isFinite(el.duration) && el.duration > 0) {
@@ -244,8 +250,10 @@ export const useMusicStore = defineStore('music', () => {
 		if (pendingSeek > 0 && Number.isFinite(el.duration) && el.duration > 0) {
 			el.currentTime = Math.min(pendingSeek, Math.max(0, el.duration - 1))
 			currentSec.value = el.currentTime
+			progress.value = el.duration > 0 ? Math.min(1, el.currentTime / el.duration) : 0
 			pendingSeek = 0
 		}
+		syncLyric(el.currentTime)
 		updateMediaSession()
 	}
 
@@ -849,8 +857,10 @@ export const useMusicStore = defineStore('music', () => {
 		lrcIndex.value = -1
 		wordIndex.value = -1
 		const el = audio
-		if (el)
-			syncLyric(el.currentTime)
+		if (el) {
+			// 恢复进度时音频可能尚未加载元数据，用待定位时间先把歌词对齐到上次位置
+			syncLyric(pendingSeek > 0 ? pendingSeek : el.currentTime)
+		}
 		const songId = currentSong.value?.id
 		if (songId)
 			void generatePronounce(lines, songId)
@@ -858,11 +868,15 @@ export const useMusicStore = defineStore('music', () => {
 
 	// ---------- 播放控制 ----------
 
-	function selectSong(song: Song, autoplay = true, startAt = 0) {
+	function selectSong(song: Song, autoplay = true, startAt = 0, initialDuration = 0) {
 		const el = ensureAudio()
 		keepPlaying = autoplay
 		playing.value = false
 		pendingSeek = startAt
+		lastPersistSec = -1
+		currentSec.value = startAt
+		duration.value = initialDuration
+		progress.value = initialDuration > 0 ? Math.min(1, startAt / initialDuration) : 0
 		chorusRange.value = null
 		loadLyrics(song)
 		void loadSongDetail(song)
@@ -983,10 +997,21 @@ export const useMusicStore = defineStore('music', () => {
 		const el = audio
 		if (!el || !Number.isFinite(seconds))
 			return
-		const limit = Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.2 : seconds
-		el.currentTime = Math.min(Math.max(0, seconds), Math.max(0, limit))
-		currentSec.value = el.currentTime
-		syncLyric(el.currentTime)
+		const knownDuration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration.value
+		const limit = knownDuration > 0 ? knownDuration - 0.2 : seconds
+		const target = Math.min(Math.max(0, seconds), Math.max(0, limit))
+		if (Number.isFinite(el.duration) && el.duration > 0) {
+			el.currentTime = target
+			currentSec.value = el.currentTime
+		}
+		else {
+			// 元数据没就绪时先记下目标位置，loadedmetadata 后再落到 audio 上
+			pendingSeek = target
+			currentSec.value = target
+		}
+		if (knownDuration > 0)
+			progress.value = Math.min(1, currentSec.value / knownDuration)
+		syncLyric(currentSec.value)
 		if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && Number.isFinite(el.duration) && el.duration > 0) {
 			try {
 				navigator.mediaSession.setPositionState({ duration: el.duration, playbackRate: el.playbackRate, position: Math.max(0, Math.min(el.currentTime, el.duration)) })
@@ -1057,28 +1082,55 @@ export const useMusicStore = defineStore('music', () => {
 
 	function persistProgress() {
 		const song = currentSong.value
-		if (!song)
+		if (!song || typeof localStorage === 'undefined')
 			return
+		const el = audio
+		const liveTime = el && Number.isFinite(el.currentTime) && el.currentTime > 0
+			? el.currentTime
+			: currentSec.value
+		const savedDuration = el && Number.isFinite(el.duration) && el.duration > 0
+			? el.duration
+			: duration.value
 		try {
 			localStorage.setItem(STORAGE_PROGRESS, JSON.stringify({
 				songId: song.id,
-				time: audio?.currentTime ?? 0,
+				time: Math.max(0, liveTime),
+				duration: Math.max(0, savedDuration || 0),
 				at: Date.now(),
 			}))
 		}
 		catch {}
 	}
 
-	function restoreProgress() {
+	async function restoreProgress() {
 		try {
-			const saved = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) ?? 'null') as { songId?: string, time?: number, at?: number } | null
-			if (!saved?.songId || Date.now() - (saved.at ?? 0) > PROGRESS_TTL)
+			if (typeof localStorage === 'undefined')
 				return
-			const index = songs.value.findIndex(song => song.id === saved.songId)
-			if (index < 0)
+			const saved = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) ?? 'null') as { songId?: string, time?: number, duration?: number, at?: number } | null
+			const savedTime = Number(saved?.time)
+			if (!saved?.songId || !Number.isFinite(savedTime) || savedTime < 0)
+				return
+			const savedDuration = Number(saved.duration)
+			const initialDuration = Number.isFinite(savedDuration) && savedDuration > 0 ? savedDuration : 0
+			let index = songs.value.findIndex(song => song.id === saved.songId)
+			// 上次的歌可能已不在歌单里：补全元信息后插到最前，保证任何一次进度都能恢复
+			if (index < 0) {
+				const meta = await fetchSongMeta(saved.songId)
+				if (!meta)
+					return
+				songs.value = [meta, ...songs.value.filter(song => song.id !== saved.songId)]
+				index = 0
+			}
+			const song = songs.value[index]
+			if (!song)
 				return
 			currentIdx.value = index
-			selectSong(songs.value[index]!, false, Number(saved.time) || 0)
+			selectSong(song, false, savedTime, initialDuration)
+			currentSec.value = savedTime
+			if (initialDuration > 0) {
+				duration.value = initialDuration
+				progress.value = Math.min(1, savedTime / initialDuration)
+			}
 		}
 		catch {}
 	}
@@ -1111,6 +1163,10 @@ export const useMusicStore = defineStore('music', () => {
 		restoreStoredSettings()
 		ensureAudio()
 		window.addEventListener('pagehide', persistProgress)
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'hidden')
+				persistProgress()
+		})
 		if ('mediaSession' in navigator) {
 			navigator.mediaSession.setActionHandler('play', play)
 			navigator.mediaSession.setActionHandler('pause', pause)
@@ -1128,7 +1184,7 @@ export const useMusicStore = defineStore('music', () => {
 			}
 		}
 		await loadPlaylist()
-		restoreProgress()
+		await restoreProgress()
 	}
 
 	/** 当前时间（非响应式，供 rAF 里逐帧读取，避免整树重渲染） */
