@@ -18,41 +18,7 @@ useSeoMeta({
 <LegalPage
 	title="隐私政策"
 	updated="2027-01-02"
-	icon="tabler:shield-lock"
-	lead="洪畅的博客是一个个人非商业博客。本政策用尽量直白的语言，说明你在访问本站时哪些信息会被处理、为什么处理、保存在哪里，以及你如何管理它们。"
-	contact-text="本页不设留言区。如需查询、更正或删除个人信息，或撤回同意，请发送邮件并说明相关页面与评论信息。"
 >
-	<div class="legal-cards">
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:ad-off" /></span>
-				无广告，不卖数据
-			</span>
-			<p>本站是个人非商业博客，没有广告与商业推广，不出售、不共享你的信息用于营销。</p>
-		</div>
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:message-2" /></span>
-				评论存自建服务
-			</span>
-			<p>评论数据存放在自建的 Twikoo 服务；昵称、头像、网站、内容与时间公开展示，完整邮箱不会公开。</p>
-		</div>
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:chart-bar" /></span>
-				统计只留聚合数
-			</span>
-			<p>只保存页面浏览量、访客数的聚合计数；匿名标识经服务端哈希后用于去重，不做跨站追踪。</p>
-		</div>
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:device-desktop" /></span>
-				偏好留在本地
-			</span>
-			<p>主题、侧栏折叠、音乐进度等偏好保存在你的浏览器里，随时可以通过清除浏览器数据删除。</p>
-		</div>
-	</div>
-
 	<h2>适用范围与运营者</h2>
 	<p>
 		本政策适用于洪畅的博客（<a href="https://blog.hcbu.cn/" target="_blank" rel="noopener noreferrer">https://blog.hcbu.cn/</a>，下称“本站”）及其提供的文章阅读、评论、音乐、朋友圈与友链等功能。本站由洪畅（下称“博主”或“我”）个人运营，于 2026-04-30 上线，属于个人非商业博客：站内没有广告，也没有商业推广，不售卖任何数据。

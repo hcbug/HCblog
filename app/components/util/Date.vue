@@ -53,7 +53,7 @@ const tooltip = computed(() => mounted.value && zdt.value
 		v-else
 		:datetime="toInstantString(zdt)"
 		:relative
-		:year="zdt.year === today.year ? undefined : '2-digit'"
+		:year="zdt.year === today.year ? undefined : 'numeric'"
 		month="long"
 		day="numeric"
 		numeric="auto"

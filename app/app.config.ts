@@ -88,13 +88,13 @@ export default defineAppConfig({
 					{ icon: 'tabler:brand-github', text: 'hcbug', url: 'https://github.com/hcbug' },
 					{ icon: 'tabler:brand-steam', text: 'hcbug', url: 'https://steamcommunity.com/id/hcbug/' },
 					{ icon: 'tabler:mail', text: blogConfig.author.email, url: `mailto:${blogConfig.author.email}` },
-					{ icon: 'ri:qq-line', text: 'QQ', url: 'tencent://message/?uin=3780253562' },
+					{ icon: 'ri:qq-line', text: '3780253562', url: 'tencent://message/?uin=3780253562' },
 				],
 			},
 			{
 				title: '信息',
 				items: [
-					{ icon: 'simple-icons:nuxt', text: `主题: ${pascalCase(name)} ${version}`, url: 'https://github.com/L33Z22L11/blog-v3' },
+					{ icon: 'simple-icons:nuxt', text: `主题上游: ${pascalCase(name)} ${version}`, url: 'https://github.com/L33Z22L11/blog-v3' },
 					{ icon: 'ri:shield-check-line', text: '隐私政策', url: '/privacy' },
 					{ icon: 'ri:copyright-line', text: '声明 | 版权协议', url: '/license' },
 					{ icon: 'tabler:certificate', text: '苏ICP备2025192657号-2', url: 'https://beian.miit.gov.cn/' },

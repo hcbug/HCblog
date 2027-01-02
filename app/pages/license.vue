@@ -18,46 +18,7 @@ useSeoMeta({
 <LegalPage
 	title="声明 | 版权协议"
 	updated="2027-01-02"
-	icon="tabler:license"
-	lead="本站尊重每一份原创，也感谢每一次善意的传播。本页说明洪畅的博客中各类内容的版权归属、授权方式与转载规范，以及博客程序源代码的开源许可。"
-	contact-text="本页不设留言区。版权授权、转载或侵权相关事宜，请发送邮件并附上具体页面链接与使用场景，以便尽快核实处理。"
 >
-	<div class="legal-cards">
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:file-text" /></span>
-				文章与原创素材
-			</span>
-			<p>采用 CC BY-NC-SA 4.0：须署名、非商业性使用、相同方式共享。</p>
-		</div>
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:code" /></span>
-				博客源代码
-			</span>
-			<p>采用 GNU GPL v3.0：可学习、修改、再分发，分发衍生作品须继续开源。</p>
-		</div>
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:world" /></span>
-				第三方内容
-			</span>
-			<p>商标、引用内容、音乐、视频、友链内容及第三方依赖归原权利人所有。</p>
-		</div>
-		<div class="legal-card">
-			<span class="legal-card-title">
-				<span class="legal-card-icon"><Icon name="tabler:alert-triangle" /></span>
-				免责声明
-			</span>
-			<p>内容仅为个人记录与观点，不构成专业建议；技术操作请自行评估风险。</p>
-		</div>
-	</div>
-
-	<aside class="legal-note">
-		<Icon name="tabler:bulb" />
-		<p><strong>一句话总结：</strong>转载文章请署名并附上原文与许可链接，不用于商业用途，改编后以相同许可发布；使用代码请遵守 GPL v3.0，分发衍生作品时继续开源并保留声明。</p>
-	</aside>
-
 	<h2>适用范围与基本原则</h2>
 	<p>
 		本站（洪畅的博客，<a href="https://blog.hcbu.cn/" target="_blank" rel="noopener noreferrer">https://blog.hcbu.cn/</a>）由洪畅运营，于 2026-04-30 上线。除另有声明外（例如页面内单独标注的授权说明，或属于第三方的素材），站内内容的版权与授权按本页执行。
@@ -71,7 +32,10 @@ useSeoMeta({
 
 	<h2>原创内容：CC BY-NC-SA 4.0</h2>
 	<p>
-		本站原创的文章、封面、正文图片、站点自制图形与其他原创作品（另有声明除外），版权归洪畅所有，采用《署名-非商业性使用-相同方式共享 4.0 国际》（Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International，简称 CC BY-NC-SA 4.0）协议进行许可。完整协议可查阅 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0 中文摘要</a>。
+		本站原创的文章、封面、正文图片、站点自制图形与其他原创作品（另有声明除外），版权归洪畅所有，采用《署名-非商业性使用-相同方式共享 4.0 国际》（Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International，简称 CC BY-NC-SA 4.0）协议进行许可。完整协议可查阅 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0 中文摘要</a>；许可全文也已随仓库保留（<a href="https://github.com/hcbug/HCblog/blob/main/LICENCE-CC-BY-NC-SA" target="_blank" rel="noopener noreferrer">LICENCE-CC-BY-NC-SA</a>）。
+	</p>
+	<p>
+		部分示例内容改写自上游项目的公开文档，例如《组件样式示例》改写自纸鹿（L33Z22L11）的 Clarity 组件示例：原文版权归原作者所有，本站保留署名与来源说明，原文与本站的改编、补充部分均按 CC BY-NC-SA 4.0 提供，具体见文章顶部与下文“上游项目与许可”。
 	</p>
 
 	<h3>你可以做什么</h3>
@@ -97,6 +61,7 @@ useSeoMeta({
 		<li><strong>完整转载或大量引用：</strong>须遵守上述 CC BY-NC-SA 4.0 协议的全部条件，包括署名、非商业性使用、相同方式共享与不得附加限制。</li>
 		<li><strong>保留署名：</strong>不得去除、遮挡或篡改作者署名、原文出处与许可信息，也不得删除图片水印后冒充原创。</li>
 		<li><strong>不得伪造来源：</strong>不得伪造出处，或冒用博主名义发布未经授权的言论、声明与商业信息。</li>
+		<li><strong>上游示例内容：</strong>《组件样式示例》等改写自上游 Clarity 项目的文章，转载或改编时请同时保留原作者 L33Z22L11（纸鹿）、上游来源链接与 CC BY-NC-SA 4.0 许可信息，并注明对原文的修改。</li>
 		<li><strong>注明修改：</strong>为适应平台所做的排版、标题微调，只要改变了原意或内容，请明确注明“有修改”；部分文章如另有单独声明，以该文章的声明为准。</li>
 	</ul>
 
@@ -107,7 +72,9 @@ useSeoMeta({
 		<li>文章中引用的他人作品、图片、数据或观点（引用时通常会注明来源）。</li>
 		<li>网易云音乐的歌曲元数据、封面、歌词、热评及其音频内容。</li>
 		<li>嵌入的 B 站视频、封面与字幕，以及友链站点的文章与内容。</li>
-		<li>本站使用的第三方依赖、开源组件，以及上游主题原有的代码与资源。</li>
+		<li>上游 Clarity 项目原有的代码与资源，版权归 Zhilu（L33Z22L11）所有，按 MIT 许可使用；完整许可见仓库 <a href="https://github.com/hcbug/HCblog/blob/main/LICENSE-UPSTREAM" target="_blank" rel="noopener noreferrer">LICENSE-UPSTREAM</a>。</li>
+		<li>改自上游的示例内容：如《组件样式示例》改写自上游示例文档，原作者为 L33Z22L11，按 CC BY-NC-SA 4.0 使用，并已在文章顶部注明来源与改动。</li>
+		<li>本站使用的第三方依赖与开源组件，按各自的原始许可执行。</li>
 	</ul>
 	<p>
 		如果你需要使用上述内容，请直接联系相应的原权利人取得授权。若你是权利人并认为本站的使用超出了合理范围，欢迎邮件联系，我会尽快核实并处理。
@@ -116,6 +83,14 @@ useSeoMeta({
 	<h2>源代码：GNU GPL v3.0</h2>
 	<p>
 		本站博客程序（包括自研功能与样式改造）采用 GNU General Public License v3.0（GNU GPL v3.0）发布，源代码公开在 <a href="https://github.com/hcbug/HCblog" target="_blank" rel="noopener noreferrer">github.com/hcbug/HCblog</a>。你可以自由学习、修改与再分发，但分发衍生作品时需要履行开源义务。
+	</p>
+
+	<h3>上游项目与许可</h3>
+	<p>
+		本站基于纸鹿（<a href="https://github.com/L33Z22L11" target="_blank" rel="noopener noreferrer">L33Z22L11</a>）的开源项目 <a href="https://github.com/L33Z22L11/blog-v3" target="_blank" rel="noopener noreferrer">Clarity（blog-v3）</a>构建。上游项目本体采用 MIT 许可，版权声明为 Copyright (c) 2024 Zhilu；上游的 MIT 许可与版权声明已完整保留在仓库的 <a href="https://github.com/hcbug/HCblog/blob/main/LICENSE-UPSTREAM" target="_blank" rel="noopener noreferrer">LICENSE-UPSTREAM</a> 中。
+	</p>
+	<p>
+		本站在上游基础上进行了大量修改与新增功能（包括音乐播放器、歌词与沉浸页、博客统计、法务页面、交互与样式改造等）。依据 MIT 许可允许再许可的条款，本站对代码的修改与新增部分按 GNU GPL v3.0 发布，本仓库代码整体按 GPL v3.0 分发；MIT 许可与 GPL v3.0 兼容，上游原有代码继续适用其 MIT 许可与版权声明。上游项目作者并未为本站的修改或运营背书。
 	</p>
 
 	<h3>你可以自由地</h3>
@@ -135,7 +110,7 @@ useSeoMeta({
 
 	<h3>许可范围说明</h3>
 	<ul>
-		<li>第三方依赖与上游主题原有的代码、资源，仍按各自的原始许可执行；使用前请分别查阅对应项目的许可文件。</li>
+		<li>上游 Clarity 项目原有代码按 MIT 许可执行（Copyright (c) 2024 Zhilu），本站修改与新增部分按 GPL v3.0 执行；第三方依赖与资源按各自原始许可执行，使用前请分别查阅对应项目的许可文件。</li>
 		<li>界面样式与交互设计可以参考学习，但不得移除版权声明，也不得将本站的设计与代码整体冒充为原创。</li>
 		<li>
 			完整协议文本见 GNU GPL v3.0 官方页面（<a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">gpl-3.0.html</a>）与纯文本版（<a href="https://www.gnu.org/licenses/gpl-3.0.txt" target="_blank" rel="noopener noreferrer">gpl-3.0.txt</a>）。
