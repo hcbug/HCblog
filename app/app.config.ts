@@ -7,6 +7,13 @@ import { name, version } from '../package.json'
 // 图标查询：https://yesicon.app/tabler
 // 图标插件：https://marketplace.visualstudio.com/items?itemName=antfu.iconify
 
+/** 版权年份：起始年取建站年份，结束年取当前年份；相同则只显示一年 */
+function getCopyrightYears() {
+	const startYear = Temporal.PlainDate.from(blogConfig.timeEstablished).year
+	const currentYear = Temporal.Now.plainDateISO().year
+	return startYear === currentYear ? `${startYear}` : `${startYear}-${currentYear}`
+}
+
 // @keep-sorted
 export default defineAppConfig({
 	// 将 blog.config 中的配置项复制到 appConfig，方便调用
@@ -54,7 +61,7 @@ export default defineAppConfig({
 	// @keep-sorted
 	footer: {
 		/** 页脚版权信息，支持 <br> 换行等 HTML 标签 */
-		copyright: `Copyright © ${Temporal.Now.plainDateISO().year.toString()} ${blogConfig.author.name} . All Rights Reserved.`,
+		copyright: `Copyright © ${getCopyrightYears()} ${blogConfig.author.name} . All Rights Reserved.`,
 		/** 侧边栏底部图标导航 */
 		iconNav: [
 			{ icon: 'tabler:home', text: '个人主页', url: blogConfig.author.homepage },
@@ -69,7 +76,9 @@ export default defineAppConfig({
 				title: '探索',
 				items: [
 					{ icon: 'tabler:rss', text: 'Atom订阅', url: '/atom.xml' },
-					{ icon: 'tabler:planet', text: '朋友圈', url: '/fcircle' },
+					{ icon: 'ri:infinity-line', text: '十年之约', url: 'https://foreverblog.cn/' },
+					{ icon: 'ri:planet-line', text: '虫洞', url: 'https://www.foreverblog.cn/go.html' },
+					{ icon: 'ri:train-line', text: '开往', url: 'https://www.travellings.cn/' },
 					{ icon: 'tabler:heart', text: '沭中我爱你', url: 'https://sz.hcbu.cn' },
 				],
 			},
@@ -79,12 +88,15 @@ export default defineAppConfig({
 					{ icon: 'tabler:brand-github', text: 'hcbug', url: 'https://github.com/hcbug' },
 					{ icon: 'tabler:brand-steam', text: 'hcbug', url: 'https://steamcommunity.com/id/hcbug/' },
 					{ icon: 'tabler:mail', text: blogConfig.author.email, url: `mailto:${blogConfig.author.email}` },
+					{ icon: 'ri:qq-line', text: 'QQ', url: 'tencent://message/?uin=3780253562' },
 				],
 			},
 			{
 				title: '信息',
 				items: [
 					{ icon: 'simple-icons:nuxt', text: `主题: ${pascalCase(name)} ${version}`, url: 'https://github.com/L33Z22L11/blog-v3' },
+					{ icon: 'ri:shield-check-line', text: '隐私政策', url: '/privacy' },
+					{ icon: 'ri:copyright-line', text: '声明 | 版权协议', url: '/license' },
 					{ icon: 'tabler:certificate', text: '苏ICP备2025192657号-2', url: 'https://beian.miit.gov.cn/' },
 					{ icon: 'tabler:shield-check', text: '苏公网安备32132202001557号', url: 'https://beian.mps.gov.cn/#/query/webSearch?code=32132202001557' },
 				],
