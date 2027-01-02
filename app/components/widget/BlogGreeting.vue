@@ -57,19 +57,16 @@ onMounted(fetchGreeting)
 <style lang="scss" scoped>
 .greeting-text {
 	display: flex;
-	gap: 0.35em;
 	align-items: baseline;
-	padding: 0.3em 0.5em;
-	border-radius: 0.5em;
-	background-color: var(--c-bg-soft);
+	gap: 0.35em;
 	font-size: 0.88em;
 	line-height: 1.6;
 	color: var(--c-text-2);
 
 	> .iconify {
 		flex-shrink: 0;
-		transform: translateY(0.1em);
 		color: var(--c-primary);
+		transform: translateY(0.1em);
 	}
 
 	.greeting-body {

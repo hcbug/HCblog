@@ -436,7 +436,7 @@ function compose(geo: Geo | null): string {
 
 	const cn = cnify(geo)
 	const where = cn.nation === '中国' && cn.province
-		? `${cn.province}${cn.city && cn.city !== cn.province ? ` ${cn.city}` : ''}`.trim()
+		? `${cn.province}${cn.city && cn.city !== cn.province ? cn.city : ''}`
 		: cn.nation || '远方'
 
 	const dist = typeof cn.lng === 'number' && typeof cn.lat === 'number'
@@ -446,10 +446,16 @@ function compose(geo: Geo | null): string {
 	const desc = cn.nation === '中国'
 		? provinceDesc(cn.province, cn.city)
 		: countryDesc(cn.nation)
-	const tail = dist !== null ? `你距离洪畅约 ${dist} 公里` : ''
-	const extra = [desc, tail].filter(Boolean).join('，')
+	const tail = dist === null
+		? ''
+		: dist < 1 ? '你就在洪畅附近' : `你距离洪畅约 ${dist} 公里`
 
-	return `欢迎来自 ${where} 的访客！\n${greet}${extra ? `\n${extra}` : ''}`
+	const lines = [`${greet}。`, `来自${where}的朋友，欢迎你！`]
+	if (desc)
+		lines.push(`${desc}。`)
+	if (tail)
+		lines.push(`${tail}。`)
+	return lines.join('\n')
 }
 
 export default defineEventHandler(async (event) => {
