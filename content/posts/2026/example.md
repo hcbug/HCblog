@@ -4,7 +4,7 @@ description: 这是新博客的组件样式备忘录，主要用于测试和展�
 date: 2026-04-30 00:00:00
 updated: 2026-06-28 10:46:03
 aside: [toc, meta-aside-foo, meta-aside-bar]
-image: https://gitee.com/hcbug/picture1/raw/master/20260628104931914.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260628104931914.webp
 categories: [技术]
 tags: [博客]
 ---
@@ -753,7 +753,7 @@ pyftsubset ./AlimamaFangYuanTi.ttf --text=Header文本 --flavor=woff2
 
 ::hdr-image
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/hdr.png
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/hdr.png
 alt: 藏在白色背景里的 HDR 文字
 caption: 深色模式里它是一块白色底板；切到浅色模式，普通屏幕里这行字几乎隐形，HDR 屏幕上则能看到它比背景亮得多。
 light: true
@@ -770,7 +770,7 @@ light: true
 
 ::hdr-image
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/hdr.png
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/hdr.png
 alt: 藏在白色背景里的 HDR 文字
 caption: 深色模式里它是一块白色底板；切到浅色模式，普通屏幕里这行字几乎隐形，HDR 屏幕上则能看到它比背景亮得多。
 light: true

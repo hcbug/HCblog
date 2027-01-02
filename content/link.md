@@ -55,7 +55,7 @@ updated: 2026-11-14 19:17:52
     - 标题：洪畅的博客
     - 介绍：想，全是问题；做，才有答案。
     - 网址：https://blog.hcbu.cn/
-    - 头像：https://gitee.com/hcbug/picture1/raw/master/20260607223324364.webp
+    - 头像：https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260607223324364.webp
     - RSS：https://blog.hcbu.cn/atom.xml
 
 - 信息可能会被适当修改，以保证展示效果

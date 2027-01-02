@@ -10,7 +10,7 @@ GPT6.3 Astra 的 “Permanent”在哪？
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20270102134326134.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20270102134326134.webp
 caption: 好像 Pro 才有
 ---
 ::
@@ -19,7 +19,7 @@ caption: 好像 Pro 才有
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261227115030562.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261227115030562.webp
 caption: 中式家长
 ---
 ::

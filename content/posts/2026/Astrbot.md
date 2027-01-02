@@ -3,7 +3,7 @@ title: Ubuntu(WSL) 配置 AstrBot 并部署为 QQ 机器人
 description: 让 QQ 好友感受 AI 猫娘，亦或作为 AI Agent 管理电脑.
 date: 2026-10-02 11:18:30
 updated: 2026-10-02 15:55:00
-image: https://gitee.com/hcbug/picture1/raw/master/20261002111331017.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002111331017.webp
 categories: [技术]
 tags: [AI, 教程]
 ---
@@ -25,7 +25,7 @@ tags: [AI, 教程]
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002120726692.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002120726692.webp
 caption: 从任务管理器看主板是否开启虚拟化
 ---
 ::
@@ -37,14 +37,14 @@ caption: 从任务管理器看主板是否开启虚拟化
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002121313683.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002121313683.webp
 caption: 已进入 SSH
 ---
 ::
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002121454675.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002121454675.webp
 caption: WSL 主界面
 ---
 ::
@@ -150,7 +150,7 @@ sudo docker logs --tail 100 astrbot
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002140617961.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002140617961.webp
 caption: 登录信息
 ---
 ::
@@ -167,7 +167,7 @@ caption: 登录信息
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002144652046.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002144652046.webp
 caption: 神秘鲸鱼娘
 ---
 ::
@@ -176,7 +176,7 @@ caption: 神秘鲸鱼娘
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002152523822.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002152523822.webp
 caption: 连接其他第三方机器人服务
 ---
 ::
@@ -185,7 +185,7 @@ caption: 连接其他第三方机器人服务
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261002153344726.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002153344726.webp
 caption: 获取机器人 ID
 ---
 ::

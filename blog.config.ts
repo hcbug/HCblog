@@ -7,7 +7,7 @@ const basicConfig = {
 	description: '洪畅的博客，记录技术实践、开发经验、安全分析、个人思考和生活点滴，分享给同样热爱技术的你。',
 	author: {
 		name: '洪畅',
-		avatar: 'https://gitee.com/hcbug/picture1/raw/master/20260607223324364.webp',
+		avatar: 'https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260607223324364.webp',
 		email: 'szwain@126.com',
 		homepage: 'https://www.hcbu.cn/',
 	},
@@ -16,7 +16,7 @@ const basicConfig = {
 		name: '署名-非商业性使用-相同方式共享 4.0 国际',
 		url: 'https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans',
 	},
-	favicon: 'https://gitee.com/hcbug/picture1/raw/master/20260706124317969.webp',
+	favicon: 'https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260706124317969.webp',
 	language: 'zh-CN',
 	timeEstablished: '2026-04-30',
 	timeZone: 'Asia/Shanghai',

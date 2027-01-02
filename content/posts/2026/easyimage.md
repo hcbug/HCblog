@@ -3,7 +3,7 @@ title: Twikoo 评论的图床配置
 description: 免费自建 EasyImage 图床，不止用于 Twikoo. 使用谷歌免费云服务器，免数据库，免服务器备案。
 date: 2026-08-10 12:00:00
 updated: 2026-08-10 12:45:00
-image: https://gitee.com/hcbug/picture1/raw/master/20260810223120526.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260810223120526.webp
 categories: [技术]
 tags: [博客, 教程]
 ---
@@ -26,7 +26,7 @@ tags: [博客, 教程]
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260811131629373.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260811131629373.webp
 caption: 注册成功页面
 ---
 ::
@@ -113,7 +113,7 @@ caption: 注册成功页面
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260811164239327.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260811164239327.webp
 caption: 替换代码内容并复制
 ---
 ::

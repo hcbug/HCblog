@@ -3,7 +3,7 @@ title: 提升沭中人互联网技能
 description: 我不是多管闲事，而是为了让沭中人脱离小镇做题家的标签。但信息课确实不用听，因为它架空于初中课程。
 date: 2026-07-05 17:03:13
 updated: 2026-07-05 17:03:13
-image: https://gitee.com/hcbug/picture1/raw/master/20260628111509698.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260628111509698.webp
 categories: [技术]
 tags: [沭中, 学习, 教程]
 ---
@@ -101,7 +101,7 @@ PDF（可移植文档格式）是一种不依赖于任何特定的软件实现�
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260705191635655.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260705191635655.webp
 caption: 一个独一无二的地址（网址，也被称作 URL）
 ---
 ::
@@ -123,7 +123,7 @@ caption: 一个独一无二的地址（网址，也被称作 URL）
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260705191002377.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260705191002377.webp
 caption: 网站的主页通常是网站的起点，用户可以从这里访问网站的其他部分。
 ---
 ::
@@ -155,7 +155,7 @@ Web 服务器是一台托管一个或多个网站的计算机。“托管”意�
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260705194750537.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260705194750537.webp
 caption: 谷歌浏览器把百度当作它默认开始页面
 ---
 ::

@@ -5,7 +5,7 @@ date: 2026-12-19 21:06:00
 updated: 2026-12-20 13:16:13
 categories: [开发]
 tags: [博客, 音乐, 更新日志]
-image: https://gitee.com/hcbug/picture1/raw/master/20261219094524650.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261219094524650.webp
 ---
 
 这段时间，博客添加了音乐播放器（包括胶囊、小窗和[沉浸页](https://blog.hcbu.cn/music)）。
@@ -84,7 +84,7 @@ AI 判断歌曲点题句，决定歌词特效和前奏导语（用在沉浸页�
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261220124505059.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261220124505059.webp
 caption: 胶囊与小窗联动展示
 ---
 ::
@@ -105,7 +105,7 @@ caption: 胶囊与小窗联动展示
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20261220130451393.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261220130451393.webp
 caption: 沉浸页展示
 ---
 ::

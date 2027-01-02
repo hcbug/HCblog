@@ -3,7 +3,7 @@ title: 免费本地部署开源 AI 接入 Claude Desktop
 description: 使用 Ollama 本地模型和 CC Switch 路由，实现Claude接入本地模型，离线使用。
 date: 2026-08-04 12:50:40
 updated: 2026-08-06 14:01:00
-image: https://gitee.com/hcbug/picture1/raw/master/20261002110715020.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20261002110715020.webp
 categories: [技术]
 tags: [AI, 教程]
 ---
@@ -31,7 +31,7 @@ tags: [AI, 教程]
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260804140440660.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260804140440660.webp
 caption: 模型规格在 Details 看
 ---
 ::
@@ -78,7 +78,7 @@ CC Switch 用于将 Claude 的请求拦截并发送给 Ollama 本地模型。
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260804172757801.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260804172757801.webp
 caption: CC Switch 路由配置
 ---
 ::
@@ -95,7 +95,7 @@ caption: CC Switch 路由配置
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260804144734476.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260804144734476.webp
 caption: CC Switch 路由配置
 ---
 ::
@@ -114,7 +114,7 @@ caption: CC Switch 路由配置
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260804154501218.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260804154501218.webp
 caption: Connection 界面配置
 ---
 ::
@@ -141,7 +141,7 @@ Windows Registry Editor Version 5.00
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260804172550569.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260804172550569.webp
 caption: 示例：Gemma4 以为自己是 Claude
 ---
 ::

@@ -3,7 +3,7 @@ title: 沭中 · 印象
 description: 沭中在高一新生的眼中是什么样的？关于博主与沭阳高级中学的邂逅。
 date: 2026-04-30 07:56:29
 updated: 2026-11-14 09:09:30
-image: https://gitee.com/hcbug/picture1/raw/master/20260607223300689.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260607223300689.webp
 type: story
 categories: [生活]
 tags: [沭中, 学习]

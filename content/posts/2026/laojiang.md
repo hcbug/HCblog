@@ -4,7 +4,7 @@ description: “教育，是育人，还是育分？为姜学长立下一座小�
 date: 2026-05-02 08:10:18
 updated: 2027-01-02 18:11:30
 aside: [meta-aside-foo]
-image: https://gitee.com/hcbug/picture1/raw/master/20260607223310912.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260607223310912.webp
 type: story
 categories: [杂谈]
 tags: [沭中]
@@ -19,7 +19,7 @@ password: 70f3cc327f82f78bea588706a85e0c86ac12280ea267751c02227406d2ce0a6f
 ## 沭阳学霸之死引舆论地震：被强制分班后自杀，同学长文控诉教育体制遭删
 唐人日报5月20日讯：近日，江苏宿迁沭阳县沭阳高级中学学生姜博锴因被学校强制分入文科班，长期遭受压抑管理，最终走上自杀一途。事件震惊舆论。更令人痛心的是，事发后校方被曝安排便衣封锁消息，限制家属见最后一面，引发极大愤怒。
 
-![img1](https://gitee.com/hcbug/picture1/raw/master/20260607232900420.webp)
+![img1](https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260607232900420.webp)
 
 姜博锴多次在考试中名列年级第一，却被学校以“考不上清北”为由，强行调入文科班。其间，班主任与年级主任长期以控制、羞辱的方式管理学生，令姜逐渐陷入抑郁。自杀事件发生后，一篇题为《教育绞杀青春》的文章在社交平台广泛流传，作者为其同班同学，痛陈苏北教育生态的扭曲与学生尊严的湮灭。
 
@@ -36,7 +36,7 @@ password: 70f3cc327f82f78bea588706a85e0c86ac12280ea267751c02227406d2ce0a6f
 ## “成绩太好”竟成原罪？苏北高中生6次大考5次第一，却被逼选文科最终自杀
 唐人日报5月20日讯：近日，江苏苏北沭阳一名高三学生姜博锴自杀事件在网络上引发强烈关注。据家属与知情人士透露，姜博锴曾在6次大型考试中5次夺得年级第一，却因校方认为其考取清华北大的“可能性不高”，被强行要求转入文科班，断绝其原有升学规划。
 
-![img2](https://gitee.com/hcbug/picture1/raw/master/20260607232900423.webp)
+![img2](https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260607232900423.webp)
 
 据称，姜同学长期遭遇班主任及年级主任的“控制式管理”，在极端压抑的环境下逐渐陷入重度抑郁。家属表示，孩子曾多次表达被边缘化、被否定的无力感，校方对其心理状态却始终无动于衷，最终酿成悲剧。
 

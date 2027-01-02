@@ -3,7 +3,7 @@ title: 获取 TrustedInstaller 权限
 description: 删除文件需要XXX权限？支持删除 System32 文件夹，释放C盘空间（bushi）。
 date: 2026-08-15 23:04:00
 updated: 2026-11-14 09:13:13
-image: https://gitee.com/hcbug/picture1/raw/master/20260815231020325.webp
+image: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260815231020325.webp
 categories: [技术]
 tags: [Windows]
 ---
@@ -73,7 +73,7 @@ Windows Registry Editor Version 5.00
 
 ::pic
 ---
-src: https://gitee.com/hcbug/picture1/raw/master/20260815224700604.webp
+src: https://raw.giteeusercontent.com/hcbug/picture1/raw/master/20260815224700604.webp
 caption: 前后对比
 ---
 ::
