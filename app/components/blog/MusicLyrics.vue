@@ -2,8 +2,8 @@
 /**
  * 沉浸式歌词舞台：逐字高亮 + 13 种情绪演出 + 弹簧滚动 + 自由滑动。
  *
- * - 逐字填充在字的时值内把整字用字内的白→主色渐变填满（不再横向扫描），
- *   唱过只略微抬高、不放大字形；
+ * - 逐字填充按音频真实时间，把主色从每个字的左侧向右推进（字内渐变），
+ *   暂停、拖动进度后仍然对时；唱过只略微抬高、不放大字形；
  * - 滚动用 app/utils/spring.ts 的二阶弹簧，换行时带一点拉伸回弹；
  *   用户主动滚动时让出控制权（此时取消虚化方便看清），停手一会儿后自动跟回当前行；
  * - 行级演出（放大/心跳/波浪/颤音/呐喊/柔光/流光/由虚到实/消散/破碎/约定/聚光灯）
@@ -47,7 +47,7 @@ const emit = defineEmits<{
 }>()
 
 const music = useMusicStore()
-const { countdown, currentSec, duration, introGuide, outroComment, settings } = storeToRefs(music)
+const { countdown, currentSec, duration, introGuide, outroComment, settings, playing } = storeToRefs(music)
 
 const rootEl = useTemplateRef<HTMLDivElement>('root')
 const trackEl = useTemplateRef<HTMLDivElement>('track')
@@ -187,6 +187,48 @@ function karaokePercent(index: number): string {
 	const ratio = (currentSec.value - first) / (end - first)
 	return `${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%`
 }
+
+// 正在唱的字：填充进度 = (当前播放时间 - 字起点) / 字时长。
+// 直接读音频的实时 currentTime 逐帧写 CSS 变量，暂停时停住、seek 到字中间也能立刻对齐。
+let wordFillFrame = 0
+
+function syncWordFill() {
+	const el = rootEl.value?.querySelector<HTMLElement>('.lyric-word.current')
+	const word = props.lines[props.activeIndex]?.words[props.wordIndex]
+	if (!el || !word)
+		return
+	const dur = Math.max(0.04, word.dur)
+	const ratio = Math.min(1, Math.max(0, (music.getCurrentTime() - word.start) / dur))
+	el.style.setProperty('--word-fill', `${(ratio * 100).toFixed(2)}%`)
+}
+
+function stopWordFillLoop() {
+	if (wordFillFrame)
+		cancelAnimationFrame(wordFillFrame)
+	wordFillFrame = 0
+}
+
+function startWordFillLoop() {
+	if (wordFillFrame || typeof window === 'undefined')
+		return
+	const tick = () => {
+		syncWordFill()
+		wordFillFrame = requestAnimationFrame(tick)
+	}
+	wordFillFrame = requestAnimationFrame(tick)
+}
+
+watch(playing, (value) => {
+	stopWordFillLoop()
+	if (value)
+		startWordFillLoop()
+	else
+		nextTick(syncWordFill)
+}, { immediate: true })
+
+watch([() => props.activeIndex, () => props.wordIndex, currentSec], () => {
+	nextTick(syncWordFill)
+}, { flush: 'post' })
 
 // 前奏导语与尾奏热评：AI 写的一句短句，只在对应段落出现
 const firstLineTime = computed(() => props.lines[0]?.time ?? 0)
@@ -387,6 +429,7 @@ let resizeObserver: ResizeObserver | undefined
 let trackResizeObserver: ResizeObserver | undefined
 
 onMounted(() => {
+	syncWordFill()
 	follow(true)
 	// 标签切换 / 小窗重开时，首帧布局可能还没稳定：下一帧再锁一次当前句
 	requestAnimationFrame(() => follow(true))
@@ -409,6 +452,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+	stopWordFillLoop()
 	resizeObserver?.disconnect()
 	trackResizeObserver?.disconnect()
 	clearTimeout(manualTimer)
@@ -471,7 +515,6 @@ onBeforeUnmount(() => {
 										emphasisClass(index, wi),
 									]"
 									:style="{
-										'--word-dur': `${Math.max(0.12, word.dur)}s`,
 										'--wi': wi,
 										'--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s`,
 									}"
@@ -734,22 +777,23 @@ onBeforeUnmount(() => {
 			translate: 0 -0.075em;
 		}
 
-		// 唱到的字：整字被白→主色的渐变填满（字形内部渐变），按字的时值渐显填充
+		// 唱到的字：主色从字内左侧向右推进，进度由脚本按音频时间写入 --word-fill；
+		// 边界带一小段柔和过渡，但首尾会自动收窄，保证 0% 全底色、100% 全主色
 		&.current {
+			--word-feather: min(var(--word-fill, 0%), 14%, calc(100% - var(--word-fill, 0%)));
 			/* stylelint-disable-next-line property-no-vendor-prefix */
 			-webkit-background-clip: text;
 			background-clip: text;
 			background-image:
 				linear-gradient(
-					100deg,
-					color-mix(in srgb, var(--word-base) var(--word-fill), transparent) 0%,
-					color-mix(in srgb, color-mix(in srgb, var(--word-base) 45%, var(--c-primary)) var(--word-fill), transparent) 38%,
-					color-mix(in srgb, var(--c-primary) var(--word-fill), transparent) 82%
-				),
-				linear-gradient(var(--word-base), var(--word-base));
+					90deg,
+					var(--c-primary) 0%,
+					var(--c-primary) calc(var(--word-fill, 0%) - var(--word-feather)),
+					var(--word-base) calc(var(--word-fill, 0%) + var(--word-feather)),
+					var(--word-base) 100%
+				);
 			background-size: 100% 100%;
 			color: transparent;
-			animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
 			translate: 0 -0.075em;
 			-webkit-text-fill-color: transparent;
 		}

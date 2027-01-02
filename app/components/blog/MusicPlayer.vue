@@ -7,7 +7,7 @@
  *   用封面外圈的圆环显示播放进度，底部细线淡出；
  * - 收起左侧栏后胶囊先向左滑出视口、再从右侧滑入停靠在右下角，并折成小胶囊；
  * - 面板：交给 MusicPanel 渲染，内部再拆 MusicPlaylist / MusicMoreMenu；
- * - 高频进度直接绑 store.progress（约 4Hz），由 CSS 过渡补平；逐字填充交给 CSS 动画，不逐帧改 DOM。
+ * - 高频进度直接绑 store.progress（约 4Hz），由 CSS 过渡补平；逐字填充按音频真实时间逐帧推进当前字的进度变量。
  */
 
 /** 移动端封面环形进度周长（r=18） */
@@ -459,6 +459,53 @@ function applyStripScroll(wordIndex: number) {
 	applyTransScroll(box)
 }
 
+// 正在唱的字：填充进度 = (当前播放时间 - 字起点) / 字时长，逐帧写 CSS 变量；
+// 暂停时停住，seek 到字中间也会立刻落到正确进度
+let stripFillFrame = 0
+
+function syncStripFill() {
+	const word = currentLine.value?.words[musicStore.wordIndex]
+	const lineEl = stripLine.value
+	if (!word || !lineEl)
+		return
+	const el = lineEl.querySelector<HTMLElement>('.strip-word.current')
+	if (!el)
+		return
+	const dur = Math.max(0.04, word.dur)
+	const ratio = Math.min(1, Math.max(0, (musicStore.getCurrentTime() - word.start) / dur))
+	el.style.setProperty('--word-fill', `${(ratio * 100).toFixed(2)}%`)
+}
+
+function stopStripFillLoop() {
+	if (stripFillFrame)
+		cancelAnimationFrame(stripFillFrame)
+	stripFillFrame = 0
+}
+
+function startStripFillLoop() {
+	if (stripFillFrame || typeof window === 'undefined')
+		return
+	const tick = () => {
+		syncStripFill()
+		stripFillFrame = requestAnimationFrame(tick)
+	}
+	stripFillFrame = requestAnimationFrame(tick)
+}
+
+watch(playing, (value) => {
+	stopStripFillLoop()
+	if (value)
+		startStripFillLoop()
+	else
+		nextTick(syncStripFill)
+}, { immediate: true })
+
+watch([() => musicStore.lrcIndex, () => musicStore.wordIndex, () => musicStore.currentSec, currentLine], () => {
+	nextTick(syncStripFill)
+}, { flush: 'post' })
+
+watch(stripLine, () => nextTick(syncStripFill), { flush: 'post' })
+
 watch([() => musicStore.lrcIndex, () => musicStore.wordIndex], ([lineIndex, wordIndex]) => {
 	const lineEl = stripLine.value
 	if (!lineEl)
@@ -537,6 +584,7 @@ function onPointerDown(event: PointerEvent) {
 
 onMounted(() => {
 	isLight.value = colorMode.value !== 'dark'
+	syncStripFill()
 	if (!wideViewport.value)
 		lyricsOpen.value = false
 	// 本次会话关闭标记与新标签页恢复：关闭只影响当前浏览会话
@@ -561,6 +609,7 @@ onBeforeUnmount(() => {
 	document.documentElement.classList.remove('music-docked')
 	clearDockTimers()
 	clearTimeout(suppressClickTimer)
+	stopStripFillLoop()
 	stripObserver?.disconnect()
 	capsuleObserver?.disconnect()
 	document.removeEventListener('keydown', onKeydown)
@@ -678,7 +727,7 @@ watch(() => route.fullPath, () => closePanel())
 										{ 'sung': wordIndex < musicStore.wordIndex, 'current': wordIndex === musicStore.wordIndex, 'is-long': wordIndex === musicStore.wordIndex && word.dur >= 0.7 },
 										settings.effects && musicStore.emphasizedWords[musicStore.lrcIndex]?.[wordIndex] ? `word-fx-${musicStore.emphasizedWords[musicStore.lrcIndex]?.[wordIndex]}` : '',
 									]"
-									:style="{ '--wi': wordIndex, '--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s`, '--word-dur': `${Math.max(0.12, word.dur)}s` }"
+									:style="{ '--wi': wordIndex, '--tremble-delay': `${Math.min(1.6, word.dur * 0.38)}s` }"
 								>{{ word.text }}</span>
 							</template>
 							<template v-else>{{ currentLine.text }}</template>
@@ -1090,22 +1139,22 @@ watch(() => route.fullPath, () => closePanel())
 		color: var(--c-primary);
 	}
 
-	// 正在唱的字：与歌词舞台共用同一套「字内渐变填充」（白→主色），按字的时值渐显
+	// 正在唱的字：与歌词舞台共用同一套逐字渐变，主色从字内左侧按真实时间向右推进
 	.strip-word.current {
+		--word-feather: min(var(--word-fill, 0%), 14%, calc(100% - var(--word-fill, 0%)));
 		/* stylelint-disable-next-line property-no-vendor-prefix */
 		-webkit-background-clip: text;
 		background-clip: text;
 		background-image:
 			linear-gradient(
-				100deg,
-				color-mix(in srgb, var(--word-base) var(--word-fill), transparent) 0%,
-				color-mix(in srgb, color-mix(in srgb, var(--word-base) 45%, var(--c-primary)) var(--word-fill), transparent) 38%,
-				color-mix(in srgb, var(--c-primary) var(--word-fill), transparent) 82%
-			),
-			linear-gradient(var(--word-base), var(--word-base));
+				90deg,
+				var(--c-primary) 0%,
+				var(--c-primary) calc(var(--word-fill, 0%) - var(--word-feather)),
+				var(--word-base) calc(var(--word-fill, 0%) + var(--word-feather)),
+				var(--word-base) 100%
+			);
 		background-size: 100% 100%;
 		color: transparent;
-		animation: lyric-word-fill var(--word-dur, 0.3s) linear forwards;
 		-webkit-text-fill-color: transparent;
 	}
 }
@@ -1298,37 +1347,30 @@ watch(() => route.fullPath, () => closePanel())
 	}
 
 	.capsule-cover {
-		padding: 0.2rem;
-		border: 1px solid var(--c-border);
+		padding: 0;
+		border: 0;
 		box-shadow: var(--box-shadow-1), var(--box-shadow-2);
-		background-color: color-mix(in srgb, var(--c-bg) 74%, transparent);
-		backdrop-filter: blur(0.6rem);
+		background-color: transparent;
 
 		&:hover {
-			background-color: color-mix(in srgb, var(--c-bg) 86%, transparent);
+			background-color: transparent;
 		}
 	}
 
+	// 进度环直接贴住封面外沿，不再隔一圈深色底座/边框
 	.capsule-cover .cover-ring {
-		inset: -0.42rem;
-		width: calc(100% + 0.84rem);
-		height: calc(100% + 0.84rem);
+		inset: -0.32rem;
+		width: calc(100% + 0.64rem);
+		height: calc(100% + 0.64rem);
 	}
 
 	.capsule-cover .cover-ring .cover-ring-bg {
-		stroke: color-mix(in srgb, var(--c-bg) 60%, transparent);
+		stroke: color-mix(in srgb, var(--c-bg) 62%, transparent);
 		stroke-width: 2.2;
 	}
 
 	.capsule-cover .cover-ring .cover-ring-fill {
 		stroke-width: 2.2;
-	}
-}
-
-@media (max-width: $breakpoint-phone) {
-	.music-player {
-		// 用固定留白而非百分比：--panel-width 的百分比会按胶囊宽度解析，导致溢出
-		--panel-width: calc(100vw - 2.5rem);
 	}
 }
 </style>

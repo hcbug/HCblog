@@ -37,9 +37,7 @@
 	}
 
 	.lyric-line.fx-wave.active .lyric-word.current {
-		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-			fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--wi, 0) * 0.055s) 1 both;
+		animation: fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--wi, 0) * 0.055s) 1 both;
 	}
 
 	// 呐喊：每个字以不同节奏快速细抖
@@ -48,9 +46,7 @@
 	}
 
 	.lyric-line.fx-shout.active .lyric-word.current {
-		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-			fx-shout 0.17s steps(2, end) calc(var(--wi, 0) * 0.02s) infinite;
+		animation: fx-shout 0.17s steps(2, end) calc(var(--wi, 0) * 0.02s) infinite;
 	}
 
 	// 句尾长音：先只放大，唱了一会儿整词才开始起伏
@@ -172,9 +168,7 @@
 
 // 长音词自动颤音：不看 AI，只要这个词的时值够长，唱到一半就开始起伏
 .effects-on .lyric-word.is-long.current {
-	animation:
-		lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-		fx-tremble 0.15s ease-in-out var(--tremble-delay, 0.3s) infinite alternate;
+	animation: fx-tremble 0.15s ease-in-out var(--tremble-delay, 0.3s) infinite alternate;
 }
 
 .lyric-word {
@@ -207,9 +201,7 @@
 	}
 
 	&.current.word-fx-heartbeat {
-		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-			fx-heartbeat-word 0.92s ease-in-out infinite;
+		animation: fx-heartbeat-word 0.92s ease-in-out infinite;
 	}
 
 	&.word-fx-wave {
@@ -217,9 +209,7 @@
 	}
 
 	&.current.word-fx-wave {
-		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-			fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) 1 both;
+		animation: fx-wave 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) 1 both;
 	}
 
 	&.word-fx-shake {
@@ -227,9 +217,7 @@
 	}
 
 	&.current.word-fx-shake {
-		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-			fx-tremble 0.16s ease-in-out infinite alternate;
+		animation: fx-tremble 0.16s ease-in-out infinite alternate;
 	}
 
 	&.word-fx-focus {
@@ -279,9 +267,7 @@
 	}
 
 	&.current.word-fx-swell {
-		animation:
-			lyric-word-fill var(--word-dur, 0.3s) linear forwards,
-			fx-word-swell 1.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+		animation: fx-word-swell 1.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 
 	// 破碎：整词唱完后碎成几块带字形的碎片落下
@@ -552,19 +538,9 @@
 	}
 }
 
-// 歌词舞台的「填充」：整字被字形内部的渐变填满（渐显 alpha，不是横向扫描）
+// 歌词「填充」进度：0% → 100% 从左向右推进，由歌词组件按音频时间逐帧写入
 @property --word-fill {
 	syntax: "<percentage>";
 	inherits: false;
-	initial-value: 100%;
-}
-
-@keyframes lyric-word-fill {
-	from {
-		--word-fill: 0%;
-	}
-
-	to {
-		--word-fill: 100%;
-	}
+	initial-value: 0%;
 }

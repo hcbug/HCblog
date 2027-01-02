@@ -749,7 +749,9 @@ useIntervalFn(() => {
 	--stage-accent: #A8C0FF;
 	--stage-accent-soft: rgb(168 192 255 / 22%);
 	--stage-pad-x: clamp(1.75rem, 6.5vw, 8.5rem);
-	--stage-cover-col: clamp(17.5rem, 27vw, 25rem);
+
+	// 列宽多留 1.5rem 给左右内边距：封面播放时放大到 1.03 倍，不会顶出所在列被 overflow 裁掉
+	--stage-cover-col: calc(clamp(17.5rem, 27vw, 25rem) + 1.5rem);
 	--stage-gap: clamp(2rem, 5vw, 5rem);
 	--cover-col-w: var(--stage-cover-col);
 	--cover-gap: var(--stage-gap);
@@ -877,6 +879,7 @@ useIntervalFn(() => {
 	min-width: 0;
 	min-height: 0;
 	padding-block: clamp(0.5rem, 2vh, 1.5rem) 0;
+	padding-inline: 0.75rem;
 	transition:
 		flex-basis 0.45s cubic-bezier(0.22, 1, 0.36, 1),
 		flex-grow 0.45s cubic-bezier(0.22, 1, 0.36, 1);
@@ -884,6 +887,7 @@ useIntervalFn(() => {
 }
 
 .music-page.is-cover-hidden .stage-cover-col {
+	padding-inline: 0;
 	pointer-events: none;
 }
 
@@ -1147,6 +1151,7 @@ useIntervalFn(() => {
 	.stage-cover-col {
 		flex: 1;
 		overflow-y: auto;
+		padding-inline: 0;
 	}
 
 	.music-page.is-cover-hidden .stage-cover-col {

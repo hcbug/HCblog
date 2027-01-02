@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const emit = defineEmits<{
 	close: []
+	dismiss: []
 }>()
 
 const musicStore = useMusicStore()
@@ -84,12 +85,26 @@ onBeforeUnmount(() => {
 			<Icon name="tabler:sparkles" />
 		</button>
 	</div>
+	<div class="menu-footer">
+		<button
+			type="button"
+			class="menu-dismiss"
+			aria-label="关闭播放器（仅本次浏览）"
+			title="关闭播放器（仅本次浏览，下次打开页面恢复）"
+			@click="emit('dismiss')"
+		>
+			<Icon name="tabler:power" />
+			<span>关闭播放器</span>
+		</button>
+	</div>
 </div>
 </template>
 
 <style lang="scss" scoped>
 .more-menu {
 	display: flex;
+	align-items: center;
+	gap: 0.06rem;
 	padding: 0.26rem;
 	border: 1px solid var(--c-border);
 	border-radius: 2rem;
@@ -135,16 +150,61 @@ onBeforeUnmount(() => {
 	}
 }
 
+.menu-footer {
+	display: flex;
+	align-items: center;
+	align-self: stretch;
+	margin-inline-start: 0.06rem;
+	padding-inline-start: 0.22rem;
+	border-inline-start: 1px solid color-mix(in srgb, var(--c-text-2) 16%, transparent);
+}
+
+.menu-dismiss {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.25rem;
+	padding: 0.34rem 0.55rem;
+	border-radius: 1rem;
+	font-size: 0.7rem;
+	line-height: 1.2;
+	white-space: nowrap;
+	color: var(--c-text-2);
+	transition: background-color 0.16s, color 0.16s;
+	cursor: pointer;
+
+	&:hover {
+		background-color: color-mix(in srgb, var(--c-error, #D55) 12%, transparent);
+		color: var(--c-error, #D55);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--c-primary-soft);
+		outline-offset: 1px;
+	}
+
+	.iconify {
+		font-size: 0.9rem;
+	}
+}
+
 // 手机上沿用沉浸页的规则：快捷按钮放大到适合触控的尺寸
 @media (max-width: $breakpoint-mobile) {
 	.menu-btn {
 		width: 2.4rem;
 		height: 2.4rem;
 	}
+
+	.menu-dismiss {
+		min-height: 2.2rem;
+		padding-inline: 0.6rem;
+		font-size: 0.74rem;
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.menu-btn {
+	.menu-btn,
+	.menu-dismiss {
 		transition: none;
 	}
 }

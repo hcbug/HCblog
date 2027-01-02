@@ -108,6 +108,12 @@ function openImmersive() {
 	emit('close')
 }
 
+/** 更多菜单里的「关闭播放器」：和收起小窗区分开，关闭整个播放器（仅本次浏览） */
+function onDismissFromMenu() {
+	emit('closeMore')
+	emit('dismiss')
+}
+
 function setTab(open: boolean) {
 	emit('setLyrics', open)
 }
@@ -162,24 +168,12 @@ function setTab(open: boolean) {
 			>
 				<Icon name="tabler:dots" />
 			</button>
-			<button type="button" class="icon-btn" aria-label="收起播放器" title="收起" @click="emit('close')">
-				<Icon name="tabler:chevron-down" />
-			</button>
-			<button
-				type="button"
-				class="icon-btn dismiss-btn"
-				aria-label="关闭音乐播放器（仅本次浏览）"
-				title="关闭播放器（仅本次浏览）"
-				@click="emit('dismiss')"
-			>
-				<Icon name="tabler:x" />
-			</button>
 		</div>
 	</header>
 
 	<div v-if="moreOpen" class="more-layer">
 		<Transition name="popover" appear>
-			<BlogMusicMoreMenu @close="emit('closeMore')" />
+			<BlogMusicMoreMenu @close="emit('closeMore')" @dismiss="onDismissFromMenu" />
 		</Transition>
 	</div>
 
@@ -451,11 +445,6 @@ function setTab(open: boolean) {
 		background-color: var(--c-primary-soft);
 		color: var(--c-primary);
 	}
-}
-
-.dismiss-btn:hover {
-	background-color: var(--c-error-soft, rgb(221 85 85 / 15%));
-	color: var(--c-error, #D55);
 }
 
 /* ---------- 更多控制浮层 ---------- */
@@ -824,14 +813,6 @@ function setTab(open: boolean) {
 		top: 3.1rem;
 		width: max-content;
 		max-width: calc(100% - 0.9rem);
-	}
-}
-
-// 窄面板（默认小窗 16.8rem）：头部按钮收紧一点，给歌名与新增的关闭按钮留出空间
-@container (max-width: 18rem) {
-	.icon-btn {
-		width: 1.35rem;
-		height: 1.6rem;
 	}
 }
 
